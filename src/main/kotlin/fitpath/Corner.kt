@@ -11,8 +11,6 @@ import kotlin.math.sin
 
 private const val DOOR_FRONT = 315.0
 private const val DOOR_BACK = 305.0
-private const val HEADROOM = 210.0
-private const val CEILING = 260.0
 private const val CLEARANCE = 2.0
 private const val CONTACT = 1e-9
 
@@ -91,13 +89,15 @@ fun planCorner(spec: PivotSpec): PivotRoute {
     val blockedWidth = d >= minOf(h, spec.door) - CONTACT
     val exitBlocked = d >= exit - CONTACT
     val turnLimit = if (blockedWidth || exitBlocked) null else Bend(h, exit, d).limit()
-    val flatLimit = turnLimit?.takeIf { spec.height < HEADROOM - CONTACT }
+    val flatLimit = turnLimit?.takeIf {
+        spec.height < minOf(spec.doorHeight, spec.ceilingHeight) - CONTACT
+    }
 
     // Leave m on the outside of the turn and require m on the inside as well.
     fun limitWithGap(m: Double) = Bend(h - m, exit - m, d + m).limit()
     val legs = mutableListOf<CornerLeg>()
 
-    fun finish(hit: Obstacle? = null): PivotRoute {
+    fun finish(hit: Obstacle? = null, minimumGap: Double? = null): PivotRoute {
         val shorter = if (hit != null && flatLimit != null && spec.length >= flatLimit - CONTACT) {
             val gap = minOf(CLEARANCE, (minOf(h, exit) - d) / 2)
             val safe = floor(limitWithGap(gap) / 10) * 10
@@ -105,7 +105,7 @@ fun planCorner(spec: PivotSpec): PivotRoute {
             candidate.takeIf { it >= 120 && it < spec.length }
         } else null
         val total = legs.sumOf { it.travel }
-        return PivotRoute(hit, flatLimit, shorter) { t ->
+        return PivotRoute(hit, flatLimit, shorter, minimumGap) { t ->
             var remaining = t.coerceIn(0.0, 1.0) * total
             var i = 0
             while (i < legs.lastIndex && remaining > legs[i].travel) {
@@ -117,12 +117,17 @@ fun planCorner(spec: PivotSpec): PivotRoute {
         }
     }
 
+    if (spec.height >= spec.ceilingHeight - CONTACT) {
+        return PivotRoute(Obstacle.CEILING, null, null) {
+            PivotFrame(PivotPose(mid, startZ), if (spec.upright) Phase.LIFT else Phase.ENTER)
+        }
+    }
     if (spec.upright) {
         // The bottom edge stays on the floor. Height during the lift is
         // length*sin(tilt) + height*cos(tilt), which peaks at the diagonal.
-        val hitsCeiling = diagonal >= CEILING - CONTACT
+        val hitsCeiling = diagonal >= spec.ceilingHeight - CONTACT
         val end = if (hitsCeiling) {
-            atan2(spec.length, spec.height) - acos((CEILING / diagonal).coerceAtMost(1.0))
+            atan2(spec.length, spec.height) - acos((spec.ceilingHeight / diagonal).coerceAtMost(1.0))
         } else PI / 2
         legs += CornerLeg(Phase.LIFT, diagonal * end / 2) { u ->
             PivotPose(mid, startZ, tilt = Math.toDegrees(end) * u)
@@ -132,7 +137,7 @@ fun planCorner(spec: PivotSpec): PivotRoute {
 
     val entryHit = when {
         blockedWidth && h <= spec.door -> Obstacle.HALL
-        blockedWidth || height >= HEADROOM - CONTACT -> Obstacle.DOOR
+        blockedWidth || height >= spec.doorHeight - CONTACT -> Obstacle.DOOR
         else -> null
     }
     // Keep the centerline until the trailing edge has passed the whole jamb.
@@ -179,5 +184,9 @@ fun planCorner(spec: PivotSpec): PivotRoute {
     legs += CornerLeg(Phase.EXIT, hypot(endX - end.x, endZ - end.z)) { u ->
         PivotPose(end.x + (endX - end.x) * u, end.z + (endZ - end.z) * u, 90.0, tilt)
     }
-    return finish(if (exitBlocked) Obstacle.HALL else null)
+    // The route reaches the outer-wall margin throughout TURN. limitWithGap
+    // guarantees the inside corner leaves at least the same margin. Compare
+    // it with the doorway and lift gaps without sampling animation frames.
+    return if (exitBlocked) finish(Obstacle.HALL)
+    else finish(minimumGap = minOf(margin, spec.entryClearance()))
 }

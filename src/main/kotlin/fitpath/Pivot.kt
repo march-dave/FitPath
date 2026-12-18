@@ -1,5 +1,9 @@
 package fitpath
 
+import kotlin.math.hypot
+
+internal const val CABIN_HEIGHT = 230.0
+
 enum class Place { CORNER, ELEVATOR }
 data class PivotSpec(
     val place: Place = Place.CORNER,
@@ -11,8 +15,18 @@ data class PivotSpec(
     val cabinWidth: Double = 155.0,
     val cabinDepth: Double = 150.0,
     val upright: Boolean = false,
-    val exitHall: Double = hall
+    val exitHall: Double = hall,
+    val doorHeight: Double = 210.0,
+    val ceilingHeight: Double = 260.0
 )
+
+/** The lift reaches its highest point before the body is vertical. */
+internal fun PivotSpec.entryClearance(): Double {
+    val carriedHeight = if (upright) length else height
+    val peak = if (upright) hypot(length, height) else height
+    return minOf((door - depth) / 2, doorHeight - carriedHeight, ceilingHeight - peak)
+}
+
 data class PivotPose(val x: Double, val z: Double, val turn: Double = 0.0, val tilt: Double = 0.0)
 enum class Phase { LIFT, ENTER, ALIGN, TURN, EXIT, PARK, RETURN }
 enum class Obstacle { DOOR, CORNER, HALL, CEILING, CABIN }
@@ -21,6 +35,8 @@ class PivotRoute(
     val obstacle: Obstacle?,
     val maxLength: Double?,
     val recommended: Double?,
+    /** Smallest gap in cm along a completed guided route, including the lift. */
+    val minimumGap: Double? = null,
     val sample: (Double) -> PivotFrame
 ) {
     val fits get() = obstacle == null

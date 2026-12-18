@@ -31,7 +31,7 @@ fun clearanceCm(s: PivotSpec, p: PivotPose): Double {
     val half = minOf(s.door, if (corner) s.hall else s.cabinWidth) / 2
     val front = if (corner) 315.0 else 10.0
     val far = Double.NEGATIVE_INFINITY
-    val gap = minOf(260.0 - top, vertices.minOf { it.z } - back)
+    val gap = minOf(s.ceilingHeight - top, vertices.minOf { it.z } - back)
     if (gap <= 0.0) return 0.0
     var minimum = gap * gap
 
@@ -51,14 +51,14 @@ fun clearanceCm(s: PivotSpec, p: PivotPose): Double {
     }
     wall(front - 10.0, front) { it.x - (center - half) }
     wall(front - 10.0, front) { (center + half) - it.x }
-    wall(front - 10.0, front) { 210.0 - it.y }
+    wall(front - 10.0, front) { s.doorHeight - it.y }
     if (corner) {
         wall(far, front) { it.x + s.hall }
         wall(0.0, front) { -it.x }
     } else {
         wall(far, 0.0) { it.x + s.cabinWidth / 2 }
         wall(far, 0.0) { s.cabinWidth / 2 - it.x }
-        wall(far, 0.0) { 230.0 - it.y }
+        wall(far, 0.0) { CABIN_HEIGHT - it.y }
     }
     // The swept path stops within 1e-9 cm of contact. Allow for reprojecting
     // that final pose from degrees and resolving the nearest edge again.
