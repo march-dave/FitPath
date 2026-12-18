@@ -99,6 +99,18 @@ private inline fun trySpatial(block: () -> Unit): Boolean {
     return false
 }
 
+// Leave time for the spatial mixer to apply a level between movement updates.
+// A new drag, a fade and a drag that interrupts a fade all need an immediate level.
+internal class SlideVolume {
+    private var nextMs = 0L
+
+    fun shouldWrite(now: Long, start: Boolean = false, fading: Boolean = false): Boolean {
+        if (!start && !fading && now < nextMs) return false
+        nextMs = if (fading) 0L else now + 100
+        return true
+    }
+}
+
 // One independently positioned source per cue, so the clearance chime
 // doesn't interrupt the friction at the feet.
 private class ObjectVoice {
@@ -106,6 +118,7 @@ private class ObjectVoice {
     private var clip: AudioResource? = null
     private var player: AudioPlayerController? = null
     private var lastRate = 1f
+    private val volume = SlideVolume()
 
     fun prepare(context: Context, stage: Entity, cue: Cue) {
         val uri = "android.resource://${context.packageName}/${cue.clip}".toUri()
@@ -119,7 +132,7 @@ private class ObjectVoice {
         check(player?.valid == true)
     }
 
-    fun play(point: Point3, gain: Float, rate: Float, loop: Boolean, start: Boolean) {
+    fun play(point: Point3, gain: Float, rate: Float, loop: Boolean, start: Boolean, fading: Boolean) {
         checkNotNull(speaker.components[TransformComponent::class.java])
             .setPosition(Vector3(point.x.toFloat(), point.y.toFloat(), point.z.toFloat()))
         val track = checkNotNull(player)
@@ -130,7 +143,9 @@ private class ObjectVoice {
             check(track.setPlaybackSpeed(rate))
             lastRate = rate
         }
-        check(track.setVolume(point.atDistance(gain)))
+        if (!loop || volume.shouldWrite(SystemClock.elapsedRealtime(), start, fading)) {
+            check(track.setVolume(point.atDistance(gain)))
+        }
         if (start) check(track.play())
     }
 
@@ -169,7 +184,7 @@ private class CuePlayer(context: Context, stage: Entity) {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     ).build()
     private val ready = ConcurrentHashMap.newKeySet<Int>()
-    private val nextTime = LongArray(Cue.entries.size)
+    private val cues = SoundCues()
     private val samples: Map<Cue, Int>
     private val voices = mutableMapOf<Cue, ObjectVoice>()
     private var slide: Cue? = null
@@ -189,11 +204,11 @@ private class CuePlayer(context: Context, stage: Entity) {
         if (prepared) Log.i(TAG, "PICO object audio ready") else releaseVoices()
     }
 
-    private fun play(cue: Cue, coach: Coach, level: Float = 1f, rate: Float = 1f) {
+    private fun play(cue: Cue, coach: Coach, level: Float = 1f, rate: Float = 1f, fading: Boolean = false) {
         val point = coach.soundSource(cue)
         val gain = cue.gain * level * (if (coach.demonstrating) .45f else 1f)
         val voice = voices[cue]
-        if (voice == null || !trySpatial { voice.play(point, gain, rate, cue.sliding, slide != cue) }) {
+        if (voice == null || !trySpatial { voice.play(point, gain, rate, cue.sliding, slide != cue, fading) }) {
             voices.remove(cue)?.release()
             val sample = samples.getValue(cue)
             if (sample !in ready) return
@@ -224,7 +239,7 @@ private class CuePlayer(context: Context, stage: Entity) {
     suspend fun update(coach: Coach, old: SoundFrame, current: SoundFrame) {
         val now = SystemClock.elapsedRealtime()
         val travel = current.travelFrom(old)
-        val cue = current.changeFrom(old, travel)
+        val cue = cues.next(old, current, now, travel)
         val impact = motion.intensity
         // A proximity chime can sound over the ongoing friction.
         if (cue?.sliding == true || (cue == Cue.NEAR && travel > MIN_TRAVEL_CM)) {
@@ -232,14 +247,13 @@ private class CuePlayer(context: Context, stage: Entity) {
             if (slide != null && slide != surface) stopSlide()
             motion.move(travel, now)
             play(surface, coach, motion.gain, motion.rate)
-        } else if (cue != null || current.contact || current.idle || current.pose == null ||
+        } else if (cue != null || current.idle || current.pose == null ||
             old.route !== current.route || old.room != current.room || motion.remainingMs(now) == 0L) {
             stopSlide()
         }
-        if (cue != null && !cue.sliding && now >= nextTime[cue.ordinal]) {
+        if (cue != null && !cue.sliding) {
             if (cue == Cue.BUMP) play(cue, coach, .78f + .22f * impact, .94f + .10f * impact)
             else play(cue, coach)
-            nextTime[cue.ordinal] = now + cue.cooldownMs
         }
 
         // collectLatest cancels this tail when the next movement arrives.
@@ -247,7 +261,7 @@ private class CuePlayer(context: Context, stage: Entity) {
         val active = slide ?: return
         delay(motion.remainingMs(now))
         for (step in 3 downTo 1) {
-            play(active, coach, motion.gain * step * .2f, motion.rate)
+            play(active, coach, motion.gain * step * .2f, motion.rate, fading = true)
             delay(16)
         }
         stopSlide()
@@ -309,6 +323,36 @@ internal fun Coach.soundFrame(): SoundFrame {
 }
 
 private const val MIN_TRAVEL_CM = .01
+private const val IMPACT_RESET_CM = 1.0
+
+// A contact can last for many frames while the sofa travels along a wall.
+// Keep the latch across releases and slide fades, including short gaps from hand tremor.
+internal class SoundCues {
+    private val nextTime = LongArray(Cue.entries.size)
+    private var impactArmed = true
+
+    fun next(old: SoundFrame, current: SoundFrame, now: Long, travel: Double = current.travelFrom(old)): Cue? {
+        if (current.idle || current.route !== old.route || current.room != old.room ||
+            current.pose == null || old.pose == null) {
+            impactArmed = !current.contact
+            nextTime[Cue.BUMP.ordinal] = 0L
+        } else if (!current.contact && current.gapCm >= IMPACT_RESET_CM) {
+            impactArmed = true
+        } else if (old.contact) {
+            impactArmed = false
+        }
+
+        val cue = current.changeFrom(old, travel) ?: return null
+        val allowed = now >= nextTime[cue.ordinal] && (cue != Cue.BUMP || impactArmed)
+        if (cue == Cue.BUMP) impactArmed = false
+        if (!allowed) {
+            // A suppressed impact or proximity chime must not cut off an active slide.
+            return if ((cue == Cue.BUMP || cue == Cue.NEAR) && travel > MIN_TRAVEL_CM) current.surface else null
+        }
+        nextTime[cue.ordinal] = now + cue.cooldownMs
+        return cue
+    }
+}
 
 internal fun SoundFrame.changeFrom(old: SoundFrame, travel: Double = travelFrom(old)): Cue? = when {
     measured && !old.measured -> Cue.MEASURE
@@ -319,7 +363,7 @@ internal fun SoundFrame.changeFrom(old: SoundFrame, travel: Double = travelFrom(
     old.demonstrating -> null
     !returning && contact && !old.contact -> Cue.BUMP
     !returning && !contact && old.gapCm > 6 && gapCm <= 6 -> Cue.NEAR
-    !contact && travel > MIN_TRAVEL_CM -> surface
+    travel > MIN_TRAVEL_CM -> surface
     else -> null
 }
 
