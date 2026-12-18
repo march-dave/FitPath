@@ -1,6 +1,7 @@
 package com.marchdave.fitpath
 
 import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -10,6 +11,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.InteractableComponent
@@ -71,6 +73,7 @@ private fun Entity.show(visible: Boolean) {
 }
 
 private class Models {
+    private val homeModels = HomeModels()
     lateinit var stage: Entity
     private lateinit var studio: Entity
     private lateinit var root: Entity
@@ -135,6 +138,10 @@ private class Models {
         stage.addChild(root)
     }
 
+    suspend fun loadHome() {
+        homeModels.load(root)
+    }
+
     private fun pin(entity: Entity, point: Point3, view: WalkView) {
         val anchor = view.toStage(point.x / 100, point.y / 100, point.z / 100)
         // Move the labels slightly toward the viewer without moving the survey points.
@@ -146,6 +153,9 @@ private class Models {
         val scene = coach.visibleScene
         val preview = scene == Scene.SOFA
         val survey = coach.survey
+        val plan = coach.visiblePlan
+        val editing = coach.draft != null
+        val showSofa = survey == null && !editing
         studio.show(preview && coach.studio)
         if (shown != scene) {
             shown = scene
@@ -160,7 +170,7 @@ private class Models {
             if (preview) {
                 panel.place(-.79f, 1.38f, -2.22f, panelScale, yaw = 13f)
             } else {
-                panel.place(-.198f, 1.605f, -.713f, panelScale * .237f, yaw = 13f)
+                panel.place(-.207f, 1.59f, -.713f, panelScale * .258f, yaw = 13f)
             }
         }
         pinA.show(survey != null)
@@ -171,10 +181,13 @@ private class Models {
         floorArea.show(marking || (inRoom && room.gap(coach.spec) < .005))
         grip.show(marking)
         sofaOutline.show(marking)
-        sofa.show(survey == null && !marking)
+        sofa.show(showSofa && !marking)
         val onEnd = !preview && coach.pose.tilt > 45.0
-        shadow.show(survey == null && !onEnd && !marking)
-        uprightShadow.show(survey == null && onEnd)
+        shadow.show(showSofa && !onEnd && !marking)
+        uprightShadow.show(showSofa && onEnd)
+        val custom = scene == Scene.HOME
+        homeModels.display(if (custom) plan.applyTo(coach.spec) else null,
+            if (custom) coach.view.openCorner else 0.0)
         if (preview) {
             plaque.show(false)
             if (inRoom) {
@@ -199,18 +212,18 @@ private class Models {
         val view = coach.view
         val origin = view.toStage(0.0, 0.0, 0.0)
         root.place(origin.x.toFloat(), 0f, origin.z.toFloat(), yaw = view.yaw.toFloat())
-        if (scene != Scene.ELEVATOR) {
+        if (scene == Scene.CORNER || scene == Scene.LOFT) {
             val inner = if (scene == Scene.LOFT) loftInside else inside
             // Expose the outline by sliding the opaque finish under
             // the floor. The physical wall stays in the collision model.
             inner.components[TransformComponent::class.java]?.setPosition(
                 Vector3(0f, (-2.61 * view.openCorner).toFloat(), 0f))
             outline.show(view.openCorner > .025)
-            contact.show(survey == null && coach.cornerGap < .1)
         }
-        val plan = survey?.plan ?: coach.floorPlan
-        val jamb = view.toStage(plan.center / 100, 2.31, plan.front / 100 + .06)
-        plaque.show(scene != Scene.ELEVATOR && view.z > plan.front / 100 + 1.08 && survey == null)
+        contact.show(showSofa && scene != Scene.ELEVATOR && coach.cornerContact)
+        val jamb = view.toStage(plan.center / 100, plan.height / 100 + .21, plan.front / 100 + .09)
+        plaque.show(scene != Scene.ELEVATOR && plan.ceiling - plan.height >= 34 &&
+            view.z > plan.front / 100 + 1.08 && survey == null)
         plaque.place(jamb.x.toFloat(), jamb.y.toFloat(), jamb.z.toFloat(),
             plaqueScale, yaw = view.yaw.toFloat())
         if (survey != null) {
@@ -218,6 +231,7 @@ private class Models {
             pin(pinB, survey.span.end, view)
             return
         }
+        if (editing) return
         val p = coach.pose
         val tilt = Math.toRadians(p.tilt)
         val halfHeight = (coach.spec.length * sin(tilt) + coach.spec.height * cos(tilt)) / 200
@@ -233,9 +247,21 @@ private class Models {
 
 @Composable
 private fun FitPathStage() {
-    val coach = remember { Coach() }
-    val models = remember { Models() }
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("fitpath", Context.MODE_PRIVATE) }
+    val coach = remember {
+        Coach(HomeDimensions.decode(prefs.getString("home", null)),
+            !prefs.getBoolean("tutorialDone", false), prefs.getBoolean("muted", false))
+    }
+    LaunchedEffect(coach.home, coach.muted, coach.tutorialCompleted) {
+        prefs.edit {
+            putString("home", coach.home.encode())
+            putBoolean("muted", coach.muted)
+            putBoolean("tutorialDone", coach.tutorialCompleted)
+        }
+    }
+    FitSounds(coach)
+    val models = remember { Models() }
     val metersPerPixel = 1.dp.toMeters / LocalDensity.current.density
     val panelScale = .96f / PANEL_WIDTH.dp.toMeters
     val pinScale = .145f / PIN_SIZE.dp.toMeters
@@ -253,7 +279,8 @@ private fun FitPathStage() {
 
     SpatialView(
         modifier = Modifier.pointerInput(models) {
-            detectSpatialDragGesture(context, targetedToEntity = target) {
+            detectSpatialDragGesture(context, targetedToEntity = target,
+                onDragEnd = { coach.endDrag() }) {
                 val d = it.dragAmount
                 coach.drag(d.x * metersPerPixel, d.y * metersPerPixel, d.z * metersPerPixel)
             }
@@ -266,7 +293,7 @@ private fun FitPathStage() {
             AttachmentPanel(id = "coach") { ControlPanel(coach) }
             AttachmentPanel(id = "a") { MeasurePin(coach, true) }
             AttachmentPanel(id = "b") { MeasurePin(coach, false) }
-            AttachmentPanel(id = "door") { DoorPlaque() }
+            AttachmentPanel(id = "door") { DoorPlaque(coach.visiblePlan) }
         },
         initial = { content, attachments ->
             models.load()
@@ -283,6 +310,9 @@ private fun FitPathStage() {
             content.addEntity(models.pinB)
             content.addEntity(models.panel)
             content.addEntity(models.plaque)
+            // Publish the stage and its attachments before adding the adjustable
+            // room. Loading both sets first left the stage blank on PICO 6.3.1.
+            models.loadHome()
         },
         update = { _, _ -> models.display(coach) }
     )

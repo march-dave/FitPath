@@ -16,23 +16,97 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 internal enum class Dimension { LENGTH, DEPTH, HEIGHT }
+internal enum class Lesson { MOVE, ROTATE, DOOR }
 
 internal fun plan(spec: PivotSpec) =
     if (spec.place == Place.CORNER) planCorner(spec) else planElevator(spec)
 
 internal const val RUG_HEIGHT = .008f
 
-internal class Coach {
+internal class Coach(
+    savedHome: HomeDimensions = HomeDimensions(),
+    offerTutorial: Boolean = false,
+    soundOff: Boolean = false
+) {
+    var muted by mutableStateOf(soundOff)
+    var lesson by mutableStateOf(if (offerTutorial) Lesson.MOVE else null)
+        private set
+    var tutorialCompleted by mutableStateOf(!offerTutorial)
+        private set
+    var home by mutableStateOf(savedHome)
+        private set
+    var draft by mutableStateOf<HomeDimensions?>(null)
+        private set
+    private var previewPlan by mutableStateOf<RoomPlan?>(null)
+    var reportOpen by mutableStateOf(false)
+        private set
     var scene by mutableStateOf(Scene.SOFA)
         private set
     var survey by mutableStateOf<Survey?>(null)
         private set
-    val visibleScene get() = survey?.plan?.scene ?: scene
+    val visiblePlan get() = previewPlan ?: survey?.plan ?: floorPlan
+    val visibleScene get() = visiblePlan.scene
     var floorPlan by mutableStateOf(RoomPlan(scene))
         private set
     private var heldView by mutableStateOf<WalkView?>(null)
     val following get() = heldView == null
-    val view get() = survey?.view() ?: heldView ?: followView(floorPlan, pose)
+    val view get() = previewPlan?.let { WalkView(it.center / 100, it.front / 100 + 3.25, -13.0) }
+        ?: survey?.view() ?: heldView ?: followView(floorPlan, pose)
+
+    fun openHome() {
+        playing = false
+        reportOpen = false
+        changeHome(home)
+    }
+
+    fun changeHome(next: HomeDimensions) {
+        draft = next
+        if (next.problem == null) previewPlan = RoomPlan(Scene.HOME, next)
+    }
+
+    fun finishHome(apply: Boolean) {
+        val next = draft ?: return
+        if (apply && next.problem != null) return
+        draft = null
+        previewPlan = null
+        if (apply) {
+            home = next
+            select(Scene.HOME)
+        }
+    }
+
+    fun report(show: Boolean) {
+        if (show) playing = false
+        reportOpen = show
+    }
+
+    fun playReport(upright: Boolean) {
+        if (returning || spec.upright == upright) reset()
+        play(upright)
+    }
+
+    fun startTutorial() {
+        studio = true
+        select(Scene.SOFA)
+        lesson = Lesson.MOVE
+    }
+
+    fun endDrag() {
+        if (lesson == Lesson.MOVE && hypot(shiftX, shiftZ) >= .03f) {
+            lesson = Lesson.ROTATE
+            turnByDrag = true
+        }
+    }
+
+    fun finishTutorial(tryDoor: Boolean) {
+        lesson = null
+        tutorialCompleted = true
+        resetRoute()
+        if (tryDoor) {
+            select(Scene.CORNER)
+            play(false)
+        }
+    }
 
     fun follow(enabled: Boolean) {
         heldView = if (enabled) null else followView(floorPlan, pose)
@@ -66,7 +140,15 @@ internal class Coach {
         val across = abs(p.x * cos(angle) + p.z * sin(angle)) - spec.depth / 2
         return hypot(maxOf(0.0, along), maxOf(0.0, across))
     }
+    // Manual moves stop just short of a wall. A guided route with even a
+    // fraction of a centimetre to spare must not trigger the contact marker.
+    val cornerContact get() = if (manual) cornerGap < .1
+        else progress == 1.0 && route.obstacle == fitpath.Obstacle.CORNER
     val delivered get() = if (manual) move.delivered else progress == 1.0 && route.fits
+    val firstTry get() = progress == 0.0 && !playing && !manual && !returning
+    val suggestUpright get() = !spec.upright && !manual && !playing && !returning &&
+        progress == 1.0 && !route.fits && plan(spec.copy(upright = true)).fits
+    val controlsLocked get() = survey != null || draft != null || reportOpen
 
     var room by mutableStateOf(RoomPlacement())
         private set
@@ -116,11 +198,12 @@ internal class Coach {
             turnByDrag = false
             return
         }
-        resetRoute()
+        if (spec.upright) configure(spec.copy(upright = false)) else resetRoute()
     }
 
     private fun resetRoute() {
         playing = false
+        reportOpen = false
         returning = false
         heldView = null
         turnByDrag = false
@@ -145,18 +228,18 @@ internal class Coach {
 
     fun select(next: Scene) {
         if (survey != null && next != Scene.SOFA) {
-            survey = Survey(RoomPlan(next))
+            survey = Survey(RoomPlan(next, home))
             return
         }
         if (scene != next) editArea()
         scene = next
-        floorPlan = RoomPlan(next)
+        floorPlan = RoomPlan(next, home)
         configure(floorPlan.applyTo(spec))
     }
 
     fun measure() {
         playing = false
-        survey = Survey(RoomPlan(scene))
+        survey = Survey(floorPlan)
     }
 
     fun measureSpan(index: Int) {
@@ -188,6 +271,7 @@ internal class Coach {
     }
 
     fun play(upright: Boolean) {
+        reportOpen = false
         if (!manual && !returning && spec.upright != upright && progress > 0.0) {
             returning = true
             nextOrientation = upright
@@ -242,7 +326,7 @@ internal class Coach {
     fun turn(degrees: Int) = rotate(degrees.toFloat())
 
     fun rotate(degrees: Float) {
-        if (survey != null || !degrees.isFinite()) return
+        if (controlsLocked || !degrees.isFinite() || lesson == Lesson.MOVE) return
         if (inRoom) {
             room = room.turn(spec, degrees)
             return
@@ -250,13 +334,14 @@ internal class Coach {
         if (scene == Scene.SOFA) {
             yaw = (yaw - degrees) % 360f
             placeOnFloor(shiftZ)
+            if (lesson == Lesson.ROTATE && abs(yaw + 15f) >= 8f) lesson = Lesson.DOOR
         } else adjust { it.copy(turn = it.turn + degrees) }
     }
 
     fun lift() = adjust { it.copy(tilt = if (it.tilt > 45) 0.0 else 90.0) }
 
     fun drag(dx: Float, dy: Float, dz: Float) {
-        if (survey != null || !dx.isFinite() || !dy.isFinite() || !dz.isFinite()) return
+        if (controlsLocked || !dx.isFinite() || !dy.isFinite() || !dz.isFinite()) return
         if (turnByDrag) {
             rotate(dx * 120f)
             return

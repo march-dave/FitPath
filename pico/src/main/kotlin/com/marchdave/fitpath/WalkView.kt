@@ -55,11 +55,12 @@ internal fun followView(plan: RoomPlan, pose: PivotPose): WalkView {
 /** Stand opposite the selected pair of jambs/walls, with both pins in view. */
 internal fun Survey.view(): WalkView {
     val mid = plan.center / 100
-    if (spanIndex == 0) return WalkView(mid, plan.front / 100 + 2.3, -12.0)
+    if (spanIndex == 0) return WalkView(mid, plan.front / 100 + maxOf(2.3, plan.width / 50), -12.0)
     if (plan.scene == Scene.ELEVATOR) {
         return if (spanIndex == 1) WalkView(0.0, .22, 0.0)
         else WalkView(-.74, -.75, 90.0)
     }
-    return if (spanIndex == 1) WalkView(mid, 2.96, -12.0)
-    else WalkView(mid, -plan.exit / 200, 78.0)
+    // Wider custom spans have low pins underneath the controls.
+    return if (spanIndex == 1) WalkView(mid, 2.96, if (plan.entry > 128) 0.0 else -12.0)
+    else WalkView(mid, -plan.exit / 200, if (plan.exit > 128) 90.0 else 78.0)
 }
