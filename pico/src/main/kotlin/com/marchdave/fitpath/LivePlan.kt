@@ -86,7 +86,7 @@ internal fun LivePlan(coach: Coach, modifier: Modifier) {
         val footprint = Size((spec.depth * px).toFloat(), (reach * px).toFloat())
         val pivot = at(p.x, p.z)
         val topLeft = pivot - Offset(footprint.width / 2, footprint.height / 2)
-        val accent = if (coach.gap < .1) Color(0xFFFFC269) else mint
+        val accent = if (coach.blocked) Coral else mint
         rotate(p.turn.toFloat(), pivot) {
             val radius = CornerRadius(2.dp.toPx())
             drawRoundRect(ink, topLeft, footprint, radius, style = Stroke(2.dp.toPx()))

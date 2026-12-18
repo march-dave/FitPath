@@ -17,8 +17,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import fitpath.Obstacle
-import fitpath.Phase
 import java.util.Locale
 
 internal const val PANEL_WIDTH = 574
@@ -29,6 +27,8 @@ internal val Soft = Color(0xFF22394A)
 internal val Mint = Color(0xFF63E7C5)
 internal val Muted = Color(0xFFBCCFD8)
 internal val Gold = Color(0xFFFFC269)
+internal val Coral = Color(0xFFFF8B81)
+internal val Ice = Color(0xFF7CE6FF)
 
 @Composable
 internal fun Label(text: String, size: Int = 23, color: Color = Color.White, bold: Boolean = false) {
@@ -64,11 +64,14 @@ internal fun ControlPanel(coach: Coach) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.drawable.ic_fitpath), null, Modifier.size(50.dp))
             Spacer(Modifier.width(8.dp))
-            Label("FitPath", 37, bold = true)
+            if (coach.expanded && !coach.controlsLocked && !coach.manual && !coach.firstTry) {
+                Key("Compact", Modifier.width(135.dp)) { coach.expanded = false }
+            } else Label("FitPath", 37, bold = true)
             Spacer(Modifier.weight(1f))
             SoundKey(coach)
             Spacer(Modifier.width(10.dp))
-            if (coach.lesson != null) Label("QUICK START", 21, Mint, true)
+            if (coach.compact) Key("Controls", Modifier.width(142.dp)) { coach.expanded = true }
+            else if (coach.lesson != null) Label("QUICK START", 21, Mint, true)
             else if (coach.draft != null) Label("MY HOME", 21, Mint, true)
             else if (coach.reportOpen) Label("FIT REPORT", 21, Mint, true)
             else if (survey != null) Label("MEASURE", 20, Mint, true)
@@ -85,6 +88,10 @@ internal fun ControlPanel(coach: Coach) {
                     }
                 }
             }
+        }
+        if (coach.compact) {
+            CompactGuide(coach)
+            return@Column
         }
         coach.lesson?.let {
             Tutorial(coach, it)
@@ -159,7 +166,9 @@ internal fun ControlPanel(coach: Coach) {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("Drag to", 22, Muted)
-            Key("Move", Modifier.weight(1f), !coach.turnByDrag) { coach.turnByDrag = false }
+            Key(if (coach.practicing) "Guide" else "Move", Modifier.weight(1f), !coach.turnByDrag) {
+                coach.turnByDrag = false
+            }
             Key("Rotate", Modifier.weight(1f), coach.turnByDrag) { coach.turnByDrag = true }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -208,37 +217,11 @@ private fun ChooseFloor(coach: Coach) {
 
 @Composable
 private fun RouteStatus(coach: Coach) {
-    val tip = when (coach.route.sample(coach.progress).phase) {
-        Phase.LIFT -> "Stand the sofa on end"
-        Phase.ENTER -> "Move through the door"
-        Phase.ALIGN -> "Line up with the wall"
-        Phase.TURN -> "Pivot around the corner"
-        Phase.EXIT -> "Slide into the exit hall"
-        Phase.PARK -> "Center in the cabin"
-        Phase.RETURN -> "Lower the sofa"
-    }
-    val obstacle = when (coach.route.obstacle) {
-        Obstacle.CORNER -> "Blocked at the turn"
-        Obstacle.CABIN -> "Too long for the cabin"
-        Obstacle.CEILING -> "Ceiling too low"
-        Obstacle.DOOR -> "Blocked at the door"
-        Obstacle.HALL -> "Hall too narrow"
-        null -> if (coach.spec.upright) "Fits on end" else "Fits flat"
-    }
-    val heading = when {
-        coach.firstTry -> "Will it fit?"
-        coach.returning -> "Back up to the start"
-        coach.delivered -> "Delivered"
-        coach.manual && coach.gap < .1 -> "At the wall"
-        coach.manual -> if (coach.turnByDrag) "Turning by hand" else "Moving by hand"
-        coach.playing || (coach.progress > 0.0 && coach.progress < 1.0) -> tip
-        else -> obstacle
-    }
+    val heading = coach.actionTitle
     val spec = coach.spec
     val info = if (coach.scene == Scene.ELEVATOR) "Cabin 155 × 150 cm"
         else "Halls ${spec.hall.toInt()} / ${spec.exitHall.toInt()} cm"
-    val warning = !coach.playing && !coach.manual && !coach.route.fits && coach.progress == 1.0
-    val color = if (warning || coach.gap < .1) Gold else Mint
+    val color = if (coach.blocked) Coral else Mint
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -266,7 +249,7 @@ private fun RouteStatus(coach: Coach) {
                     Label("Try another layout or view the report", 18, Mint)
                 } else if (coach.view.openCorner > .025) {
                     Label(if (coach.cornerContact) "Corner contact" else "Wall cutaway",
-                        19, if (coach.cornerContact) Gold else Muted)
+                        19, if (coach.cornerContact) Coral else Muted)
                 }
             }
             LivePlan(coach, Modifier.size(126.dp, 120.dp))
@@ -292,9 +275,17 @@ private fun RouteButtons(coach: Coach) {
         else -> "Try moving flat"
     }
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (coach.delivered) {
-            Key("Fit Report", Modifier.weight(1f), true) { coach.report(true) }
-            Key("Try another layout", Modifier.weight(1.3f)) { coach.openHome() }
+        if (coach.practicing && !coach.delivered) {
+            Key("Watch again", Modifier.weight(1f)) { coach.watchAgain() }
+            Key("Restart practice", Modifier.weight(1.2f)) { coach.practice() }
+        } else if (coach.delivered) {
+            if (!coach.manual && coach.route.fits) {
+                Key(if (coach.practicing) "Try again" else "Your turn", Modifier.weight(1f), true) {
+                    coach.practice()
+                }
+            }
+            Key("Fit Report", Modifier.weight(1f), coach.manual) { coach.report(true) }
+            Key("My Home", Modifier.weight(.94f)) { coach.openHome() }
         } else {
             Key(next, Modifier.weight(1.4f), true) { coach.play(upright || coach.spec.upright) }
             if (coach.returning || coach.playing) {
@@ -302,6 +293,43 @@ private fun RouteButtons(coach: Coach) {
             } else Key("Fit Report", Modifier.weight(1f)) { coach.report(true) }
         }
     }
+}
+
+@Composable
+private fun CompactGuide(coach: Coach) {
+    val tint = when {
+        coach.blocked -> Coral
+        coach.delivered -> Mint
+        else -> Ice
+    }
+    val spec = coach.spec
+    val mode = when {
+        coach.delivered -> if (coach.practicing) "YOUR MOVE" else "ROUTE COMPLETE"
+        coach.practicing -> "GUIDED PRACTICE"
+        coach.demonstrating -> if (coach.returning || spec.upright) "PREVIEW  /  ON END" else "PREVIEW  /  FLAT"
+        else -> if (spec.upright) "ON END" else "FLAT"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Label(mode, 18, tint, true)
+            Label(coach.actionTitle, 30, bold = true)
+            val tip = when {
+                coach.releaseToContinue -> "Release and grab the sofa again."
+                coach.practicing && !coach.delivered && coach.phase == fitpath.Phase.EXIT -> "Drag right. Regrip at each stop."
+                coach.practicing && !coach.delivered -> "Drag up or right, one step at a time."
+                coach.delivered -> if (coach.practicing) "You made it." else "Try the same route by hand."
+                coach.blocked && coach.suggestUpright -> "Preview the upright move."
+                coach.blocked -> "Check the fit report for options."
+                else -> "${spec.length.toInt()} cm sofa   ·   ${spec.door.toInt()} cm door"
+            }
+            Label(tip, 20, Muted)
+        }
+        LivePlan(coach, Modifier.size(116.dp, 119.dp))
+    }
+    Box(Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(4.dp)).background(Soft)) {
+        Box(Modifier.fillMaxWidth(coach.progress.toFloat()).fillMaxHeight().background(tint))
+    }
+    RouteButtons(coach)
 }
 
 @Composable

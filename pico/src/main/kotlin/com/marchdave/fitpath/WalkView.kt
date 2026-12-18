@@ -33,6 +33,31 @@ internal data class WalkView(
     // Invert the stage yaw before giving the requested translation to the solver.
     fun toFloor(right: Double, depth: Double) =
         (right * c - depth * s) to (right * s + depth * c)
+
+    /** Keep the whole tag under the ceiling. Moving along the sightline and
+     * scaling by depth keeps the same apparent size and leaves the sofa visible. */
+    fun cuePosition(anchor: Point3, ceilingMetres: Double, turn: Boolean, contact: Boolean): Point3? {
+        val point = toStage(anchor.x, anchor.y, anchor.z)
+        val distance = -point.z
+        if (distance <= .65) return null
+        val eye = 1.60
+        val rise = anchor.y + (if (turn && !contact) .61 else .41) - eye
+        val halfHeight = distance * CUE_WIDTH_PER_METRE * CUE_HEIGHT / CUE_WIDTH / 2
+        val headroom = ceilingMetres - eye - .04
+        var k = if (openCorner > .95 || contact) .78 else minOf(.82, 1.48 / distance)
+        if (openCorner > .025) {
+            // The cutaway keeps a vertical post at the elbow. In wide halls
+            // it can cross the exit label even when the wall is hidden.
+            val postDepth = -toStage(0.0, 0.0, 0.0).z
+            k = minOf(k, maxOf(1.0, postDepth - .08) / distance)
+        }
+        if ((rise + halfHeight) * k > headroom) {
+            // At very close range lower the tag instead of bringing it closer.
+            k = minOf(k, maxOf(1.0 / distance, headroom / (rise + halfHeight)))
+        }
+        val y = eye + minOf(rise * k, headroom - halfHeight * k)
+        return Point3(maxOf(.092 * distance, point.x) * k, y, -distance * k)
+    }
 }
 
 private fun ease(t: Double): Double {

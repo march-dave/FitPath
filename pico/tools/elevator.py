@@ -12,6 +12,8 @@ import zlib
 from math import sqrt, sin, cos, pi, exp
 from pathlib import Path
 
+from artwork import bind_print, print_uv
+
 OUT = Path(__file__).resolve().parents[1] / "src/main/assets"
 rng = random.Random(102)
 mesh = {}
@@ -22,7 +24,8 @@ paints = {
     'Walnut': (0, .66, None),
     'Enamel': (.07, .54, None),
     'Bronze': (.38, .39, None),
-    'Lacquer': (.08, .75, None),
+    'lake': (0, .86, None),
+    'grove': (0, .86, None),
     'Soffit': (0, .86, (.41, .395, .35)),
     'Alabaster': (0, .6, (1, .84, .60)),
     'Opal': (0, .55, (.76, .66, .49)),
@@ -46,7 +49,7 @@ def clamp(v):return min(1,max(0,v))
 def occluded(d,w):return exp(-max(d,0)/w)
 def pool(x,y):return exp(-x*x-y*y)
 
-def face(m,points,normal,hue,fade=1,normals=None):
+def face(m,points,normal,hue,fade=1,normals=None,uvs=None):
     vertices,ix,dedup=mesh.setdefault(m,([],[],{}))
     tint=rgb(hue)
     tri=cross(sub(points[1],points[0]),sub(points[2],points[0]))
@@ -57,7 +60,9 @@ def face(m,points,normal,hue,fade=1,normals=None):
         light=fade(p) if callable(fade) else fade
         col=tuple(round(clamp(v*light)*255)/255 for v in tint)
         x,y,z=p
-        if m=='Walnut':
+        if uvs is not None:
+            u,v=uvs[i]
+        elif m=='Walnut':
             u,v=y*.43,(x+z)*1.37
         elif m=='Bronze':
             u,v=(x+z)*.92,(y if abs(n[1])<.1 else z)*2.2
@@ -301,25 +306,15 @@ def entrance():
             p.rect('Enamel',teal,u+i*.004,1.674,u+i*.020,1.707,.010)
     for i in (-1,1):
         p.arrow('Enamel',teal,x+i*.057,1.937-i*.027,.046,-i*.040,-i*.017,.010)
-def art(p,x,y,w,h,d,variant=0):
-    """Original landscape inlays in a satin brass floating frame."""
+
+def art(p,x,y,w,h,d,name):
+    """Fit a landscape print inside the existing mat and brass frame."""
     p.rail('Bronze',gold,x-w*.5-.019,y-h*.5-.019,x+w*.5+.019,y+h*.5+.019,d,.012)
     p.rect('Enamel','fff5e4',x-w*.5,y-h*.5,x+w*.5,y+h*.5,d+.013)
     a,b=w*.429,h*.435
-    p.rect('Lacquer','f0dbb4',x-a,y-b,x+a,y+b,d+.014)
-    orient=(-1 if variant%2 else 1)
-    p.disk('Enamel','c96339',x-orient*a*.34,y+b*.45,min(a,b)*.337,d+.015,48)
-    # Three layered horizons, each built from vertical trapezoids.
-    for j,hue in enumerate(('b9a26f','52897c','174541')):
-        def wave(t):
-            return y+b*((.05,-.31,-.65)[j]+.22*sin(2.6*t+j*2.33+variant*.45)+.072*sin(4*t+j+.14))
-        tx=seq(-1,1,23)
-        for v,u in zip(tx,tx[1:]):
-            l,r=x+v*a*orient,x+u*a*orient
-            p.poly('Lacquer',hue,[(l,y-b),(r,y-b),(r,wave(u)),(l,wave(v))],d+.016+j*.001)
-    for i in range(3):
-        p.rect('Bronze',glint,x+a*(.46+.083*i)*orient,y+b*.243,
-               x+a*(.48+.083*i)*orient,y+b*(.66+.095*i),d+.016)
+    corners=((0,0),(1,0),(1,1),(0,1))
+    points=[p.point(x+(2*u-1)*a,y+(2*v-1)*b,d+.014) for u,v in corners]
+    face(name,points,p.n,'ffffff',uvs=[print_uv(u,v,a/b,name) for u,v in corners])
 
 def walls():
     def wash(p):
@@ -341,7 +336,7 @@ def walls():
         for i in (-1,1):
             p.rail('Bronze',gold,.725*i,.077,.745*i,2.56,.013,.006)
             p.rail('Enamel',teal,.763*i,.08,.814*i,2.56,0,.008)
-        art(p,0,1.39,.925,1.238,.013,1 if s>0 else 0)
+        art(p,0,1.39,.925,1.238,.013,'grove' if s>0 else 'lake')
         p.rect('Opal','ffebce',-3.175,2.561,3.175,2.588,.016)
         p.rect('Enamel',dark,-3.175,2.588,3.175,2.6,.016)
     # Return wall behind the viewer.
@@ -357,7 +352,7 @@ def walls():
         p.rail('Bronze',gold,1.12*s,.077,1.14*s,2.56,0,.024)
         sconce(p,1.74*s,.020)
     p.rail('Bronze',dark,-2.54,0,2.54,.077,0,.064)
-    art(p,0,1.43,1.37,.917,0,2)
+    art(p,0,1.43,1.37,.917,0,'lake')
 
 def ceiling():
     p=lobby_top
@@ -389,7 +384,7 @@ def cabin():
     p.rect('Walnut',wood,-.82,.082,.82,.787,.005,wash,18,10)
     p.rect('Walnut',oak,-.82,1.024,.82,2.3,.005,wash,18,13)
     p.rect('Enamel',teal,-.598,1.024,.598,2.3,.007,wash,12,13)
-    art(p,0,1.657,.881,.69,.008)
+    art(p,0,1.657,.881,.69,.008,'grove')
     p.rect('Enamel','352e26',-.82,.787,.82,1.024,.002)
     for y in (.79,1.01):
         p.rail('Bronze',gold,-.81,y,.81,y+.013,.005,.023)
@@ -511,6 +506,8 @@ def write(textures=True):
             images.append(dict(name=name,bufferView=vi,mimeType='image/png'))
             maps.append(dict(source=len(images)-1))
             info['pbrMetallicRoughness']['baseColorTexture']=dict(index=len(maps)-1)
+        if textures and name in ('lake','grove'):
+            bind_print(doc,data,info,name)
         doc['materials'].append(info)
         attrs={}
         for kind,start,size in (('POSITION',0,3),('NORMAL',3,3),('COLOR_0',6,4),('TEXCOORD_0',10,2)):

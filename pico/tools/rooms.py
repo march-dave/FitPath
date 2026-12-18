@@ -2,6 +2,7 @@
 from pathlib import Path
 from math import sqrt
 import json, struct
+from artwork import ASPECT, bind_print
 
 ROOT = Path(__file__).resolve().parents[1] / 'src/main/assets'
 
@@ -18,12 +19,12 @@ def color(hexval):
     return tuple(((i/255+.055)/1.055)**2.4 if i>10 else (i/255)/12.92
                  for i in bytes.fromhex(hexval))
 
-finishes = {'matte': ('ffffff', .88, 0)}
+finishes = {'matte': ('ffffff', .88, 0), 'lake': ('ffffff', .88, 0)}
 surfaces = {}
 up = (0,1,0)
 front = (0,0,1)
 
-def poly(mat, pts, norm, tint=None, fade=None):
+def poly(mat, pts, norm, tint=None, fade=None, uvs=None):
     """Convex coplanar face. Winding is chosen to match the exterior."""
     vs,ix = surfaces.setdefault(mat,([],[]))
     anchor = len(vs)
@@ -31,14 +32,16 @@ def poly(mat, pts, norm, tint=None, fade=None):
     assert dot(n,n)>1e-11
     if dot(n,norm)<0:
         pts=pts[::-1]
+        if uvs is not None: uvs=uvs[::-1]
         n=tuple(-x for x in n)
     n=tuple(x/sqrt(dot(n,n)) for x in n)
     base=color(finishes[mat][0])
     hues=color(tint) if tint else base
-    for p in pts:
+    for i,p in enumerate(pts):
         factor=fade(p) if fade else 1
         rgba=[min(1,hues[i]*factor/max(.0001,base[i])) for i in range(3)]
-        vs.append((*[v*.01 for v in p],*n,*rgba,1.0,p[0]*.01,(p[1]+p[2])*.01))
+        uv=uvs[i] if uvs is not None else (p[0]*.01,(p[1]+p[2])*.01)
+        vs.append((*[v*.01 for v in p],*n,*rgba,1.0,*uv))
     for i in range(1,len(pts)-1):
         ix.extend((anchor,anchor+i,anchor+i+1))
 
@@ -84,6 +87,8 @@ def export(scene):
         rgb,rough,metal=finishes[mat]
         doc['materials'].append(dict(name=mat,pbrMetallicRoughness=dict(
             baseColorFactor=[*color(rgb),1],roughnessFactor=rough,metallicFactor=metal)))
+        if mat in ASPECT:
+            bind_print(doc,data,doc['materials'][-1],mat)
         attrs={}
         for key,pos,dim in (('POSITION',0,3),('NORMAL',3,3),('COLOR_0',6,4),('TEXCOORD_0',10,2)):
             attrs[key]=acc([v[pos:pos+dim] for v in vs],dim,bounds=pos==0)

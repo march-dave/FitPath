@@ -22,6 +22,7 @@ internal fun plan(spec: PivotSpec) =
     if (spec.place == Place.CORNER) planCorner(spec) else planElevator(spec)
 
 internal const val RUG_HEIGHT = .008f
+private const val GRIP_THRESHOLD_METRES = .015f
 
 internal class Coach(
     savedHome: HomeDimensions = HomeDimensions(),
@@ -95,7 +96,13 @@ internal class Coach(
     }
 
     fun beginDrag() {
-        if (scene == Scene.SOFA || controlsLocked) return
+        if (controlsLocked) return
+        gripping = true
+        if (scene == Scene.SOFA) return
+        practiceGrip = null
+        pendingX = 0f
+        pendingY = 0f
+        pendingZ = 0f
         playing = false
         if (following) dragView = DragView(viewTarget)
     }
@@ -111,6 +118,7 @@ internal class Coach(
     fun cancelDrag() = releaseView()
 
     private fun releaseView() {
+        gripping = false
         val drag = dragView ?: return
         if (drag.progress != null) return
         dragView = if (drag.start.x == pose.x && drag.start.z == pose.z) null
@@ -154,6 +162,25 @@ internal class Coach(
         private set
     var returning by mutableStateOf(false)
         private set
+    var gripping by mutableStateOf(false)
+        private set
+    var demonstrating by mutableStateOf(false)
+        private set
+    var practicing by mutableStateOf(false)
+        private set
+    private var stops = emptyList<Double>()
+    private var practiceGrip by mutableStateOf<ClosedFloatingPointRange<Double>?>(null)
+    private var pendingX = 0f
+    private var pendingY = 0f
+    private var pendingZ = 0f
+    val releaseToContinue get() = practicing && gripping && !delivered &&
+        (progress == practiceGrip?.endInclusive || progress == practiceGrip?.start && progress > 0.0)
+    val leadPose: PivotPose? get() {
+        if (!practicing || delivered || turnByDrag || releaseToContinue) return null
+        val limit = practiceGrip?.takeIf { gripping }?.endInclusive ?: stops.firstOrNull { it > progress }
+        return route.sample(minOf(progress + .105, limit ?: 1.0)).pose
+    }
+    var expanded by mutableStateOf(false)
     private var nextOrientation = false
     private var move = FreeMove(spec)
     private var manualPose by mutableStateOf<PivotPose?>(null)
@@ -173,12 +200,15 @@ internal class Coach(
     }
     // Manual moves stop just short of a wall. A guided route with even a
     // fraction of a centimetre to spare must not trigger the contact marker.
-    val cornerContact get() = if (manual) cornerGap < .1
-        else progress == 1.0 && route.obstacle == fitpath.Obstacle.CORNER
-    val delivered get() = if (manual) move.delivered else progress == 1.0 && route.fits
-    val firstTry get() = progress == 0.0 && !playing && !manual && !returning
-    val suggestUpright get() = !spec.upright && !manual && !playing && !returning &&
-        progress == 1.0 && !route.fits && plan(spec.copy(upright = true)).fits
+    val cornerContact get() = spec.place == Place.CORNER && !returning &&
+        if (manual) cornerGap < .1 else progress == 1.0 && route.obstacle == fitpath.Obstacle.CORNER
+    val delivered get() = if (manual) move.delivered && !blocked else progress == 1.0 && route.fits
+    val firstTry get() = progress == 0.0 && !playing && !manual && !returning && !practicing && !demonstrating
+    val blocked get() = if (manual) gap < .1 else progress == 1.0 && !route.fits && !returning
+    val compact get() = scene != Scene.SOFA && !controlsLocked && !expanded &&
+        (playing || demonstrating || practicing || (!manual && progress > 0.0))
+    val suggestUpright get() = !spec.upright && !playing && !returning && blocked &&
+        !route.fits && plan(spec.copy(upright = true)).fits
     val controlsLocked get() = survey != null || draft != null || reportOpen
 
     var room by mutableStateOf(RoomPlacement())
@@ -236,6 +266,11 @@ internal class Coach(
         playing = false
         reportOpen = false
         returning = false
+        gripping = false
+        practiceGrip = null
+        demonstrating = false
+        practicing = false
+        expanded = false
         heldView = null
         dragView = null
         turnByDrag = false
@@ -304,7 +339,18 @@ internal class Coach(
 
     fun play(upright: Boolean) {
         reportOpen = false
+        practicing = false
+        expanded = false
+        if (manual && upright && suggestUpright) {
+            // A free drag has no verified way back. Preview the solved carry
+            // from the entrance instead of interpolating through walls.
+            configure(spec.copy(upright = true))
+            demonstrating = true
+            playing = true
+            return
+        }
         if (!manual && !returning && spec.upright != upright && progress > 0.0) {
+            demonstrating = upright && plan(spec.copy(upright = true)).fits
             returning = true
             nextOrientation = upright
             playing = true
@@ -319,24 +365,47 @@ internal class Coach(
         playing = !playing
     }
 
+    /** Rehearse the solved move with drag input alone. The same continuous
+     * route drives the preview and the held sofa, including the lift sweep. */
+    fun practice() {
+        if (scene == Scene.SOFA || controlsLocked || !route.fits || manual || (!delivered && !practicing)) return
+        resetRoute()
+        stops = route.practiceStops()
+        practicing = true
+    }
+
+    fun watchAgain() {
+        if (!practicing || controlsLocked) return
+        resetRoute()
+        demonstrating = true
+        playing = true
+    }
+
     fun advance(seconds: Double) {
         if (!playing) return
         if (returning) {
             progress = (progress - seconds / 2.5).coerceAtLeast(0.0)
             if (progress == 0.0) {
+                val preview = demonstrating
                 configure(spec.copy(upright = nextOrientation), keepView = true)
+                demonstrating = preview
                 playing = true
             }
             return
         }
         val duration = if (spec.place == Place.CORNER) 8.0 else 5.0
         progress = (progress + seconds / duration).coerceIn(0.0, 1.0)
-        if (progress >= 1.0) playing = false
+        if (progress >= 1.0) {
+            demonstrating = false
+            playing = false
+        }
     }
 
     // Continue an assisted pose only if the entire path there is clear.
     private fun takeOver() {
         if (manual) return
+        demonstrating = false
+        practicing = false
         playing = false
         returning = false
         move.reset()
@@ -372,8 +441,40 @@ internal class Coach(
 
     fun lift() = adjust { it.copy(tilt = if (it.tilt > 45) 0.0 else 90.0) }
 
+    // Use the displacement from the grab point until the direction is clear.
+    // Slow movements add up, while back-and-forth tremor cancels out.
+    private fun practiceStroke(dx: Float, dy: Float, dz: Float): Float {
+        fun dominant(x: Float, y: Float, z: Float): Float {
+            val push = if (abs(z) > abs(y)) -z else -y
+            return if (abs(x) > abs(push)) x else push
+        }
+        if (!gripping || practiceGrip != null) return dominant(dx, dy, dz)
+        pendingX += dx
+        pendingY += dy
+        pendingZ += dz
+        if (hypot(hypot(pendingX, pendingY), pendingZ) < GRIP_THRESHOLD_METRES) return 0f
+        return dominant(pendingX, pendingY, pendingZ)
+    }
+
     fun drag(dx: Float, dy: Float, dz: Float) {
         if (controlsLocked || !dx.isFinite() || !dy.isFinite() || !dz.isFinite()) return
+        if (practicing && !turnByDrag) {
+            // Up or forward advances the move. Sideways strokes work around
+            // the bend. The dominant axis prevents diagonal double counting.
+            val stroke = practiceStroke(dx, dy, dz)
+            if (stroke == 0f) return
+            // Choose the leg when the first stroke establishes a direction.
+            // Reversing mid-grip can undo that move without undoing the
+            // previous lift. Release to start the next leg in either direction.
+            if (gripping && practiceGrip == null) {
+                val low = stops.lastOrNull { it < progress || it == progress && stroke > 0 } ?: 0.0
+                val high = stops.firstOrNull { it > progress || it == progress && stroke < 0 } ?: 1.0
+                practiceGrip = low..high
+            }
+            val next = progress + stroke / 1.6
+            progress = if (gripping) next.coerceIn(requireNotNull(practiceGrip)) else next.coerceIn(0.0, 1.0)
+            return
+        }
         if (turnByDrag) {
             rotate(dx * 120f)
             return

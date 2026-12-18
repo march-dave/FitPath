@@ -1,5 +1,6 @@
 package com.marchdave.fitpath
 
+import fitpath.Point3
 import fitpath.measureDistance
 import org.junit.Assert.*
 import org.junit.Test
@@ -7,6 +8,36 @@ import kotlin.math.abs
 
 class WalkViewTest {
     private val coach = Coach().apply { select(Scene.CORNER) }
+
+    @Test fun pivotTagFitsLowCeilingsWithoutCoveringTheSofa() {
+        val view = WalkView(0.0, 3.7, 0.0, openCorner = 1.0)
+        val sofa = Point3(.8, 1.8, 0.0)
+        val reference = requireNotNull(view.cuePosition(sofa, 2.60, turn = true, contact = false))
+        assertEquals(-3.7 * .78, reference.z, 1e-9)
+        for (height in listOf(2.00, 2.10, 2.20, 2.30, 2.40, 2.60)) {
+            val tag = requireNotNull(view.cuePosition(sofa, height, turn = true, contact = false))
+            val halfHeight = -tag.z * CUE_WIDTH_PER_METRE * CUE_HEIGHT / CUE_WIDTH / 2
+            assertTrue(tag.y + halfHeight <= height - .039)
+            assertEquals(reference.x / reference.z, tag.x / tag.z, 1e-9)
+            assertEquals((reference.y - 1.60) / reference.z, (tag.y - 1.60) / tag.z, 1e-9)
+        }
+    }
+
+    @Test fun ceilingContactKeepsTheEntireTagVisibleAtCloseRange() {
+        val view = WalkView(0.0, 1.5, 0.0)
+        val tag = requireNotNull(view.cuePosition(Point3(.5, 1.9, 0.0), 1.9, turn = false, contact = true))
+        assertTrue(-tag.z >= 1.0)
+        assertTrue(tag.y - tag.z * CUE_WIDTH_PER_METRE * CUE_HEIGHT / CUE_WIDTH / 2 < 1.9)
+    }
+
+    @Test fun wideExitKeepsTheGapLabelInFrontOfTheCutawayPost() {
+        val plan = RoomPlan(Scene.HOME, HomeDimensions(entry = 200, exit = 200, door = 150, ceiling = 220))
+        val pose = fitpath.PivotPose(0.0, -100.0, turn = 90.0)
+        val view = followView(plan, pose)
+        val tag = requireNotNull(view.cuePosition(Point3(0.0, .85, -1.0), 2.20, turn = false, contact = false))
+        val post = view.toStage(0.0, 0.0, 0.0)
+        assertTrue(tag.z > post.z + .07)
+    }
 
     @Test fun followingKeepsTheFloorLevelAndCentimetresAtFullScale() {
         for (room in listOf(Scene.CORNER, Scene.LOFT, Scene.ELEVATOR)) {

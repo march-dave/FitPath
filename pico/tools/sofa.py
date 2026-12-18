@@ -73,6 +73,7 @@ class Geometry:
     def __init__(self):
         self.faces = defaultdict(list)
         self.occluders = []
+        self.seams = []
 
     def vertex(self, frame, point, normal, uv, value=1):
         return (frame, add(frame.centre,frame.rotate(point)), frame.rotate(unit(normal)), uv, value)
@@ -137,6 +138,7 @@ class Geometry:
             band(1,36-2*delta, value=.82)
             band(1,36-delta, offset=-.048, tilt=-22, value=.52)
             band(1,36,offset=.19,value=.94,fabric='Welt')
+            self.seams.append([v[1] for v in last])
             band(1,36+delta,offset=-.025,tilt=22,value=.70,fabric='Welt')
             band(1,36+2*delta)
         else:
@@ -269,7 +271,7 @@ def linear(code):
             for v in bytes.fromhex(code)] + [1]
 
 
-def encode(g):
+def encode(g, ghost=False):
     points=[v[1] for faces in g.faces.values() for tri in faces for v in tri]
     lo,hi=[tuple(op(a) for a in zip(*points)) for op in (min,max)]
     # Fix the exact outer dimensions after rounding the reclined back cushions.
@@ -311,6 +313,14 @@ def encode(g):
                 idx.append((lookup[v],))
         doc['materials'].append({'name':name,'pbrMetallicRoughness':{
             'baseColorFactor':linear(rgb),'metallicFactor':metal,'roughnessFactor':rough}})
+        if ghost:
+            # A translucent second material for the preview. Retain the
+            # upholstery shading and the same physical coordinates.
+            shell = doc['materials'][-1]
+            shell['alphaMode'] = 'BLEND'
+            light = name in ('Ivory','Saffron','Welt')
+            shell['emissiveFactor'] = [.22,.83,1] if light else [.002,.24,.58]
+            shell['pbrMetallicRoughness']['baseColorFactor'] = [.02,.58,.98,.70]
         attrib={'POSITION':accessor(pos,'3f','VEC3'),'NORMAL':accessor(normals,'3f','VEC3'),
                 'TEXCOORD_0':accessor(uvs,'2f','VEC2'),'COLOR_0':accessor(tones,'4B','VEC4',5121,True)}
         mesh['primitives'].append({'material':len(doc['materials'])-1,'mode':4,

@@ -3,7 +3,11 @@ package com.marchdave.fitpath
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -49,7 +53,7 @@ private fun mainApp(scope: SpatialAppScope) = with(scope) {
     DefaultStage { PicoTheme { FitPathStage() } }
 }
 
-private fun Entity.place(
+internal fun Entity.place(
     x: Float, y: Float, z: Float, scale: Float = 1f, yaw: Float = 0f,
     pitch: Float = 0f, roll: Float = 0f, sofaSize: PivotSpec? = null, floor: FloorBounds? = null
 ) {
@@ -65,15 +69,19 @@ private fun Entity.place(
     }
 }
 
-private const val PREVIEW_X = .78f
-private const val PREVIEW_Z = -3.55f
+internal const val PREVIEW_X = .78f
+internal const val PREVIEW_Z = -3.55f
 
-private fun Entity.show(visible: Boolean) {
+internal fun Entity.show(visible: Boolean) {
     if (selfEnabled != visible) enabled = visible
 }
 
 private class Models {
     private val homeModels = HomeModels()
+    private val guides = GuideModels()
+    var elapsed by mutableFloatStateOf(0f)
+    lateinit var cue: Entity
+    var cueScale = 1f
     lateinit var stage: Entity
     private lateinit var studio: Entity
     private lateinit var root: Entity
@@ -139,6 +147,7 @@ private class Models {
     }
 
     suspend fun loadHome() {
+        guides.load(root, sofa)
         homeModels.load(root)
     }
 
@@ -175,6 +184,8 @@ private class Models {
         val room = coach.room
         val inRoom = preview && !coach.studio
         val marking = inRoom && room.editing
+        if (coach.controlsLocked || marking) guides.hide()
+        if (coach.controlsLocked || preview || coach.firstTry) cue.show(false)
         floorArea.show(marking || (inRoom && room.gap(coach.spec) < .005))
         grip.show(marking)
         sofaOutline.show(marking)
@@ -202,6 +213,8 @@ private class Models {
             val yaw = if (inRoom) room.yaw.toFloat() else coach.yaw
             sofa.place(x, coach.sofaY, z, yaw = yaw, sofaSize = coach.spec)
             shadow.place(x, coach.floorY + .002f, z, yaw = yaw, sofaSize = coach.spec)
+            if (!coach.controlsLocked) guides.display(coach, x, coach.sofaY, z, yaw, 0f,
+                coach.spec.length, null, 0f)
             return
         }
 
@@ -217,9 +230,15 @@ private class Models {
                 Vector3(0f, (-2.61 * view.openCorner).toFloat(), 0f))
             outline.show(view.openCorner > .025)
         }
-        contact.show(showSofa && scene != Scene.ELEVATOR && coach.cornerContact)
+        val hit = if (!coach.controlsLocked && coach.blocked)
+            contactPoint(coach.spec, coach.pose, coach.cornerContact) else null
+        contact.show(hit != null && scene != Scene.ELEVATOR && coach.cornerContact)
+        if (hit != null && coach.cornerContact) {
+            contact.components[TransformComponent::class.java]?.setScaleVector(Vector3(1f, hit.y.toFloat(), 1f))
+        }
         val jamb = view.toStage(plan.center / 100, plan.height / 100 + .21, plan.front / 100 + .09)
         plaque.show(scene != Scene.ELEVATOR && plan.ceiling - plan.height >= 34 &&
+            (editing || coach.reportOpen || coach.pose.tilt < 12 && coach.leadPose == null) &&
             view.z > plan.front / 100 + 1.08 && survey == null)
         plaque.place(jamb.x.toFloat(), jamb.y.toFloat(), jamb.z.toFloat(),
             plaqueScale, yaw = view.yaw.toFloat())
@@ -239,6 +258,16 @@ private class Models {
         val reach = coach.spec.length * cos(tilt) + coach.spec.height * sin(tilt)
         val footprint = if (onEnd) uprightShadow else shadow
         footprint.place(x, .004f, z, yaw = yaw, sofaSize = coach.spec.copy(length = reach))
+        if (coach.controlsLocked) return
+        guides.display(coach, x, halfHeight.toFloat(), z, yaw, p.tilt.toFloat(), reach, hit, elapsed)
+        val top = maxOf(halfHeight * 2, coach.leadPose?.top(coach.spec)?.toDouble() ?: 0.0)
+        val anchor = hit ?: Point3(p.x / 100, top, p.z / 100)
+        val tag = if (coach.firstTry) null else
+            view.cuePosition(anchor, plan.ceiling / 100, coach.turnHint, hit != null)
+        cue.show(tag != null)
+        if (tag != null) {
+            cue.place(tag.x.toFloat(), tag.y.toFloat(), tag.z.toFloat(), (-tag.z * cueScale).toFloat())
+        }
     }
 }
 
@@ -257,14 +286,32 @@ private fun FitPathStage() {
             putBoolean("tutorialDone", coach.tutorialCompleted)
         }
     }
-    FitSounds(coach)
+    val soundStage = remember { mutableStateOf<Entity?>(null) }
+    FitSounds(coach, soundStage.value)
     val models = remember { Models() }
     val metersPerPixel = 1.dp.toMeters / LocalDensity.current.density
     val panelScale = PANEL_WIDTH_METRES / PANEL_WIDTH.dp.toMeters
     val pinScale = PIN_WIDTH_METRES / PIN_SIZE.dp.toMeters
     val plaqueScale = .90f / PLAQUE_WIDTH.dp.toMeters
+    val cueScale = CUE_WIDTH_PER_METRE.toFloat() / CUE_WIDTH.dp.toMeters
     val target = remember { TargetEntity.any { models.isDraggable(it, coach.inRoom && coach.room.editing) } }
     val animating = coach.playing || coach.recentering
+    val pulse = when {
+        coach.scene == Scene.SOFA || coach.controlsLocked -> 0
+        coach.blocked -> 1
+        coach.delivered -> 2
+        coach.playing || coach.gripping -> 3
+        else -> 0
+    }
+    LaunchedEffect(pulse) {
+        models.elapsed = 0f
+        if (pulse == 0) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        val duration = when (pulse) { 1 -> 3f; 2 -> 1.4f; else -> Float.POSITIVE_INFINITY }
+        while (models.elapsed < duration) {
+            models.elapsed = (withFrameNanos { it } - start) / 1e9f
+        }
+    }
     LaunchedEffect(animating) {
         if (!animating) return@LaunchedEffect
         var last = withFrameNanos { it }
@@ -296,6 +343,7 @@ private fun FitPathStage() {
             AttachmentPanel(id = "a") { MeasurePin(coach, true) }
             AttachmentPanel(id = "b") { MeasurePin(coach, false) }
             AttachmentPanel(id = "door") { DoorPlaque(coach.visiblePlan) }
+            AttachmentPanel(id = "cue") { SofaCue(coach) }
         },
         initial = { content, attachments ->
             models.load()
@@ -303,6 +351,8 @@ private fun FitPathStage() {
             models.pinB = requireNotNull(attachments.entity(id = "b"))
             models.panel = requireNotNull(attachments.entity(id = "coach"))
             models.plaque = requireNotNull(attachments.entity(id = "door"))
+            models.cue = requireNotNull(attachments.entity(id = "cue"))
+            models.cueScale = cueScale
             models.panelScale = panelScale
             models.plaqueScale = plaqueScale
             models.pinScale = pinScale
@@ -312,9 +362,12 @@ private fun FitPathStage() {
             content.addEntity(models.pinB)
             content.addEntity(models.panel)
             content.addEntity(models.plaque)
+            content.addEntity(models.cue)
             // Publish the stage and its attachments before adding the adjustable
             // room. Loading both sets first left the stage blank on PICO 6.3.1.
             models.loadHome()
+            models.display(coach)
+            soundStage.value = models.stage
         },
         update = { _, _ -> models.display(coach) }
     )

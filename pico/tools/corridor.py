@@ -6,6 +6,7 @@ The inside walls and the cutaway outlines share the same footprint.
 import json, random, struct, zlib
 from math import sqrt, sin, cos, pi, exp
 from pathlib import Path
+from artwork import ASPECT, bind_print, print_uv
 
 OUT=Path(__file__).resolve().parents[1] / "src/main/assets"
 rng=random.Random(25011)
@@ -29,6 +30,8 @@ paints={
     'Sage':('efeee6',.9),
     'Plaster':('fff8ec',.91),
     'Warning':('ffad38',.7),
+    'lake':('ffffff',.88),
+    'grove':('ffffff',.88),
 }
 
 def sub(a,b):return tuple(x-y for x,y in zip(a,b))
@@ -45,7 +48,7 @@ def clamp(v):return min(1,max(0,v))
 def occluded(d,w):return exp(-max(d,0)/w)
 def pool(x,y):return exp(-x*x-y*y)
 
-def face(m,points,normal,hue,fade=1,normals=None):
+def face(m,points,normal,hue,fade=1,normals=None,uvs=None):
     vertices,ix,dedup=mesh.setdefault(m,([],[],{}))
     tint=[u/v for u,v in zip(rgb(hue),rgb(paints[m][0]))]
     tri=cross(sub(points[1],points[0]),sub(points[2],points[0]))
@@ -57,7 +60,10 @@ def face(m,points,normal,hue,fade=1,normals=None):
         col=tuple(round(clamp(v*light)*255)/255 for v in tint)
         x,y,z=p
         # Rotate the grain with the board on vertical battens.
-        u,v=(y*.48,x+z) if m=='Oak' and abs(n[1])<.1 else (x*.67,y+z)
+        if uvs is not None:
+            u,v=uvs[i]
+        else:
+            u,v=(y*.48,x+z) if m=='Oak' and abs(n[1])<.1 else (x*.67,y+z)
         vertex=(*p,*(normals[i] if normals else n),*col,1,u,v)
         if vertex not in dedup:
             dedup[vertex]=len(vertices)
@@ -109,7 +115,7 @@ def finish(name):
     return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',size,size,8,2,0,0,0))
             +chunk(b'IDAT',zlib.compress(raster,9))+chunk(b'IEND',b''))
 
-def write(scene,textures=True):
+def write(scene,textures=True,materials=None):
     """Single mesh, one indexed draw per material."""
     doc={'asset':{'version':'2.0','generator':'FitPath Corridor'},'scene':0,
          'scenes':[{'nodes':[0]}],'nodes':[{'mesh':0,'name':scene}],
@@ -137,7 +143,7 @@ def write(scene,textures=True):
         info=dict(name=name,pbrMetallicRoughness=dict(
             baseColorFactor=[*rgb(col),1],metallicFactor=0,roughnessFactor=roughness))
         if name=='Glow':info['emissiveFactor']=[.024,.50,.34]
-        if name=='Warning':info['emissiveFactor']=[1,.22,.014]
+        if name=='Warning':info['emissiveFactor']=[1,.014,.008]
         if name=='Teal':info['emissiveFactor']=[.001,.033,.028]
         if name=='Brass':info['pbrMetallicRoughness']['metallicFactor']=.28
         if name=='Sage':info['emissiveFactor']=[.064,.081,.074]
@@ -156,6 +162,10 @@ def write(scene,textures=True):
             images.append(dict(name=name,bufferView=vi,mimeType='image/png'))
             maps.append(dict(source=len(images)-1))
             info['pbrMetallicRoughness']['baseColorTexture']=dict(index=len(maps)-1)
+        if textures and name in ASPECT:
+            bind_print(doc,data,info,name)
+        if materials and name in materials:
+            info.update(materials[name])
         doc['materials'].append(info)
         attrs={}
         for kind,start,size in (('POSITION',0,3),('NORMAL',3,3),('COLOR_0',6,4),('TEXCOORD_0',10,2)):
@@ -277,11 +287,12 @@ def cutaway():
         box('Glow',-.001,i*.12,-.001,.024,i*.12+.067,.024,'80efcb')
 
 def contact():
-    box('Warning',-.004,0,-.004,.029,1.16,.029,'ffad38')
-    for i in range(7):
-        y=.12+i*.14
-        box('Warning',.025,y,.002,.125,y+.015,.028,'ffad38')
-        box('Warning',.002,y,.028,.028,y+.015,.125,'ffad38')
+    # Normalized height, stretched to the actual point of contact.
+    box('Warning',-.006,0,-.006,.031,1,.031,'ff2822')
+    for i in range(5):
+        y=.09+i*.17
+        box('Warning',.025,y,.002,.084,y+.015,.028,'ff2822')
+        box('Warning',.002,y,.028,.028,y+.015,.084,'ff2822')
 
 def doorway():
     a,b=mid-.45,mid+.45
@@ -315,28 +326,12 @@ def sill(a,b):
     for z in (3.05,3.14):
         face('Brass',[(a,.001,z),(b,.001,z),(b,.001,z+.01),(a,.001,z+.01)],up,'ddbb84')
 
-def arrow(x,z,angle):
-    def p(u,t):return x+u*cos(angle)-t*sin(angle),.002,z+t*cos(angle)+u*sin(angle)
-    for k in (-1,1):
-        pts=[(0,-.064),(k*.123,.013),(k*.123,.061),(0,-.016)]
-        face('Teal',[p(u,t) for u,t in pts],up,'13796e')
-
 def directions():
-    # An inlaid itinerary with an elliptical bend for asymmetric halls.
-    entry_path()
-    exit_path()
+    # Dynamic floor arrows follow the calculated path in GuideModels.kt.
     bend_markers()
     turn_badge()
     destination_badge()
     wall_inlay()
-
-def entry_path():
-    for z in (6.15,5.15,4.17,3.50,2.53,1.66,.82,.24):
-        arrow(mid,z,0)
-
-def exit_path():
-    for x in (.38,1.09,1.80):
-        arrow(x,back/2,pi/2)
 
 def bend_markers():
     for j in range(6):
@@ -410,11 +405,10 @@ def dress_foyer():
     for i in range(3):
         z=4.05+.89*i
         box('Glazing',left+.073,.177,z,left+.079,2.43,z+.835,'d3e0e2')
-    # Gallery print with a wood frame and a layered landscape.
-    picture(mid+1.51,1.51,3.151,1.14,.91)
+    picture(mid+1.51,1.51,3.151,1.14,.91,'grove')
 
 def dress_hall():
-    picture(1.90,1.48,back-.032,1.4,.80)
+    picture(1.90,1.48,back-.032,1.4,.80,'lake')
     # Two groups of slender timber inlays on the long wall, outside the turn.
     for start in (back+.17,2.46):
         for i in range(7):
@@ -426,16 +420,15 @@ def dress_hall():
         for y,dy,m,tone in [(2.50,.022,'Oak','b39f83'),(2.504,.011,'Porcelain','fff1d2')]:
             grid(m,[back,3.045],[y,y+dy],lambda t,h:(x+(.005 if m=='Porcelain' else .003),h,t),right,tone)
 
-def picture(x,y,z,w,h):
+def picture(x,y,z,w,h,name):
     box('Oak',x-w/2,y-h/2,z,x+w/2,y+h/2,z+.026,'85563a')
-    def graphic(coords,color,d):
-        face('Enamel',[(x+u*w,y+v*h,z+d) for u,v in coords],front,color)
-    graphic([(-.479,-.474),(.479,-.474),(.479,.474),(-.479,.474)],'fffbeb',.027)
-    graphic([(-.431,-.41),(.431,-.41),(.431,.41),(-.431,.41)],'e5d5b5',.028)
-    graphic([(-.16+.14*h/w*cos(i*pi/24),.138+.14*sin(i*pi/24)) for i in range(48)],'ce733f',.029)
-    graphic([(-.431,-.41),(.431,-.41),(.431,.09),(.26,.18),(-.431,-.16)],'78978e',.030)
-    graphic([(-.431,-.41),(.431,-.41),(.431,-.30),(-.16,.032),(-.431,-.11)],'b07658',.031)
-    graphic([(-.431,-.41),(.431,-.41),(.431,-.048),(-.431,-.31)],'205453',.032)
+    corners=((0,0),(1,0),(1,1),(0,1))
+    def sheet(a,b,d):
+        return [(x+(2*u-1)*a,y+(2*v-1)*b,z+d) for u,v in corners]
+    face('Enamel',sheet(.479*w,.474*h,.027),front,'fffbeb')
+    a,b=.431*w,.41*h
+    face(name,sheet(a,b,.028),front,'ffffff',
+         uvs=[print_uv(u,v,a/b,name) for u,v in corners])
 
 def configure(entry,exit_hall):
     global hall,back,mid,left,right_edge
@@ -475,7 +468,6 @@ def home_parts():
     wall('x',right_edge,3.15,FOYER,-1,'bac9bf')
     wall('z',FOYER,left,right_edge,-1)
     dress_foyer()
-    entry_path()
     part('foyer',(mid,0,0),(1,H,1),True)
 
     # The outer walls, floor and ceiling span the entire hall. The inner
@@ -491,7 +483,6 @@ def home_parts():
     # Re-centre the badges without stretching their circles or arrows.
     turn_badge()
     part('turn',(mid,0,back))
-    exit_path()
     destination_badge()
     part('exit',(0,0,back/2))
     bend_markers()

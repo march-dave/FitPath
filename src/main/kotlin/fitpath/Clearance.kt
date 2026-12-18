@@ -9,7 +9,37 @@ import kotlin.math.sqrt
  * Euclidean gap at the current pose, in cm. The floor and cutaway artwork are
  * excluded. Contact or penetration returns zero, never a negative distance.
  */
-fun clearanceCm(s: PivotSpec, p: PivotPose): Double {
+fun clearanceCm(s: PivotSpec, p: PivotPose): Double = clearance(s, p, null)
+
+/** A point on the sofa's collision box nearest to the room, in centimetres. */
+fun nearestSofaPointCm(s: PivotSpec, p: PivotPose): Point3 {
+    val nearest = NearestPoint()
+    clearance(s, p, nearest)
+    return nearest.point
+}
+
+// Only the marker needs a witness. The swept collision checks skip this work.
+private class NearestPoint {
+    lateinit var point: Point3
+    private var minimum = Double.POSITIVE_INFINITY
+    private var overlap = Double.POSITIVE_INFINITY
+
+    fun consider(a: Point3, b: Point3, t: Double, squared: Double, inset: Double = 0.0) {
+        // Prefer the exposed lip of a jamb or lintel, then the uppermost
+        // contact, when an entire edge is equally close to the obstruction.
+        val epsilon = 1e-10
+        if (squared > minimum + epsilon) return
+        val y = a.y + t * (b.y - a.y)
+        if (abs(squared - minimum) <= epsilon) {
+            if (inset > overlap + epsilon || abs(inset - overlap) <= epsilon && y <= point.y) return
+        }
+        minimum = squared
+        overlap = inset
+        point = Point3(a.x + t * (b.x - a.x), y, a.z + t * (b.z - a.z))
+    }
+}
+
+private fun clearance(s: PivotSpec, p: PivotPose, nearest: NearestPoint?): Double {
     val tilt = Math.toRadians(p.tilt)
     val turn = Math.toRadians(p.turn)
     val ct = cos(tilt)
@@ -32,6 +62,10 @@ fun clearanceCm(s: PivotSpec, p: PivotPose): Double {
     val front = if (corner) 315.0 else 10.0
     val far = Double.NEGATIVE_INFINITY
     val gap = minOf(s.ceilingHeight - top, vertices.minOf { it.z } - back)
+    if (nearest != null) for (v in vertices) {
+        val d = maxOf(0.0, minOf(s.ceilingHeight - v.y, v.z - back))
+        nearest.consider(v, v, 0.0, d * d)
+    }
     if (gap <= 0.0) return 0.0
     var minimum = gap * gap
 
@@ -45,7 +79,7 @@ fun clearanceCm(s: PivotSpec, p: PivotPose): Double {
                 val bit = 1 shl axis
                 if (i and bit != 0) continue
                 val b = vertices[i or bit]
-                minimum = minOf(minimum, gapSquared(offset(a), a.z, offset(b), b.z, lo, hi))
+                minimum = minOf(minimum, gapSquared(offset(a), a, offset(b), b, lo, hi, nearest))
             }
         }
     }
@@ -67,15 +101,21 @@ fun clearanceCm(s: PivotSpec, p: PivotPose): Double {
 }
 
 /** Squared distance from a segment to the solid region u <= 0, lo <= z <= hi. */
-private fun gapSquared(u0: Double, z0: Double, u1: Double, z1: Double, lo: Double, hi: Double): Double {
+private fun gapSquared(
+    u0: Double, a: Point3, u1: Double, b: Point3, lo: Double, hi: Double, nearest: NearestPoint?
+): Double {
+    val z0 = a.z
     val du = u1 - u0
-    val dz = z1 - z0
+    val dz = b.z - z0
     val norm = du * du + dz * dz
     fun at(t: Double): Double {
-        val u = maxOf(0.0, u0 + t * du)
+        val offset = u0 + t * du
+        val u = maxOf(0.0, offset)
         val z = z0 + t * dz
         val d = z - z.coerceIn(lo, hi)
-        return u * u + d * d
+        val squared = u * u + d * d
+        nearest?.consider(a, b, t, squared, maxOf(0.0, -offset))
+        return squared
     }
     if (norm == 0.0) return at(0.0)
     // Within each region the distance is minimized at an endpoint, a face
