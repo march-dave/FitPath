@@ -18,6 +18,8 @@ import fitpath.Place
 import fitpath.fitReport
 import java.util.Locale
 
+private const val RECHECK_CM = 2.0
+
 internal fun Double.cm() = when {
     this == 0.0 -> "0.0 cm"
     this < .01 -> "< 0.01 cm"
@@ -64,16 +66,12 @@ internal fun HomeEditor(coach: Coach, data: HomeDimensions) {
         }
     }
     val error = data.problem
-    val flat = remember(data, coach.spec) {
-        if (error == null) plan(RoomPlan(Scene.HOME, data).applyTo(coach.spec)) else null
+    val report = remember(data, coach.spec) {
+        if (error == null) fitReport(RoomPlan(Scene.HOME, data).applyTo(coach.spec)) else null
     }
-    val gap = flat?.minimumGap
-    val hint = when {
-        error != null -> error
-        gap != null -> "Flat   ·   " + gap.cm() + " min   ·   " + flat.bottleneck()
-        else -> "Flat carry   ·   " + requireNotNull(flat).result
-    }
-    Label(hint, 23, if (gap != null && gap >= 2) Mint else Gold, true)
+    val gap = report?.recommendedRoute?.minimumGap
+    Label(error ?: requireNotNull(report).homeHint(), 23,
+        if (gap != null && gap >= RECHECK_CM) Mint else Gold, true)
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Key("Cancel", Modifier.weight(1f)) { coach.finishHome(false) }
         Key("Defaults", Modifier.weight(1.1f)) { coach.changeHome(HomeDimensions()) }
@@ -163,7 +161,7 @@ private fun ComparisonRow(label: String, flat: String, upright: String,
 private fun RouteComparison(report: FitReport, corner: Boolean) {
     val flat = report.flat
     val upright = report.upright
-    fun tint(gap: Double?) = if (gap != null && gap >= 2.0) Mint else Gold
+    fun tint(gap: Double?) = if (gap != null && gap >= RECHECK_CM) Mint else Gold
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Soft)
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         ComparisonRow("Carry", "Flat", "On end")
@@ -177,12 +175,27 @@ private fun RouteComparison(report: FitReport, corner: Boolean) {
     }
 }
 
-private val FitReport.moreRoomOnEnd get() = (upright.minimumGap ?: 0.0) > (flat.minimumGap ?: 0.0)
+/** Avoid lifting unless it solves a blockage or improves a tight flat carry. */
+internal val FitReport.recommendedRoute: PivotRoute?
+    get() {
+        val flatGap = flat.minimumGap
+        val uprightGap = upright.minimumGap
+        return when {
+            flatGap == null -> upright.takeIf { it.fits }
+            flatGap < RECHECK_CM && uprightGap != null && uprightGap > flatGap -> upright
+            else -> flat
+        }
+    }
 
-private fun FitReport.advice(): String = when {
-    flat.fits && moreRoomOnEnd -> "On end leaves more room."
+internal fun FitReport.homeHint(): String {
+    val route = recommendedRoute ?: return if (flat.obstacle == upright.obstacle) flat.result else "Both routes blocked"
+    val carry = if (route === upright) "On end" else "Flat"
+    return "$carry   ·   " + requireNotNull(route.minimumGap).cm() + " min   ·   " + route.bottleneck()
+}
+
+internal fun FitReport.advice(): String = when {
+    recommendedRoute === upright -> "Stand on end before the door."
     flat.fits -> "Carry flat through the door."
-    upright.fits -> "Stand on end before the door."
     flat.obstacle == Obstacle.DOOR -> "Check the clear door opening."
     flat.obstacle == Obstacle.HALL -> "Check the narrowest hall."
     else -> "Try a shorter sofa."
@@ -192,8 +205,9 @@ private fun FitReport.advice(): String = when {
 internal fun ReportPanel(coach: Coach) {
     val spec = coach.spec
     val report = remember(spec) { fitReport(spec) }
-    val gap = report.minimumGap
-    val tight = gap != null && gap < 2.0
+    val recommended = report.recommendedRoute
+    val gap = recommended?.minimumGap
+    val tight = gap != null && gap < RECHECK_CM
     Label(if (gap == null) "Both routes blocked" else if (tight) "Tight fit" else "Route found",
         35, if (gap == null || tight) Gold else Mint, true)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -205,7 +219,7 @@ internal fun ReportPanel(coach: Coach) {
             Info("Cabin", "${spec.cabinWidth.toInt()} × ${spec.cabinDepth.toInt()} cm")
         }
         Info("Ceiling at start", "${spec.ceilingHeight.toInt()} cm")
-        Info("Door gap", report.doorGapText(), if (report.doorSideGap < 2) Gold else Mint)
+        Info("Door gap", report.doorGapText(), if (report.doorSideGap < RECHECK_CM) Gold else Mint)
     }
     RouteComparison(report, spec.place == Place.CORNER)
     report.maxFlatLength?.let { Info("Flat length limit", "≈ " + it.cm()) }
@@ -216,11 +230,11 @@ internal fun ReportPanel(coach: Coach) {
         Key("Back", Modifier.weight(1f)) { coach.report(false) }
         Key("My Home", Modifier.weight(1.3f)) { coach.openHome() }
         if (report.flat.fits) {
-            Key("Play flat", Modifier.weight(1.25f), !report.moreRoomOnEnd) { coach.playReport(false) }
+            Key("Play flat", Modifier.weight(1.25f), recommended === report.flat) { coach.playReport(false) }
         }
         if (report.upright.fits) {
             Key(if (report.flat.fits) "On end" else "Stand on end",
-                Modifier.weight(if (report.flat.fits) 1.15f else 1.75f), report.moreRoomOnEnd) {
+                Modifier.weight(if (report.flat.fits) 1.15f else 1.75f), recommended === report.upright) {
                 coach.playReport(true)
             }
         }

@@ -36,6 +36,7 @@ internal class HomeModels {
     }
 
     fun display(spec: PivotSpec?, openCorner: Double) {
+        if (parts.size != Part.entries.size) return
         if (spec == null) {
             if (shown != null) group.enabled = false
             shown = null
