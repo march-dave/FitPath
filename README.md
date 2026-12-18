@@ -2,7 +2,7 @@
 
 **A sofa can fit through the door and still get stuck around the corner.** FitPath lets you try the move in 3D before you lift anything. Measure a floor plan, grab the sofa and try the turn. If it jams, stand the same sofa on end and check the clearance again.
 
-FitPath runs as a native PICO spatial app and a Kotlin/JVM desktop simulator. Both use the same Kotlin route, clearance and collision code. All dimensions in the planner are in centimetres.
+FitPath is a native spatial app built for the PICO Space Program with Kotlin and the PICO Spatial SDK. A desktop simulator shares its route planning and collision calculations. All dimensions in the planner are in centimetres.
 
 | Earlier PICO tabletop prototype | Life-size L-turn |
 | --- | --- |
@@ -24,7 +24,7 @@ On the first launch, **Quick Start** asks you to drag the sofa, release it, then
 2. Choose **L-turn** and press **Try moving flat**. The 180 × 80 × 85 cm sofa clears a 90 cm door with 5 cm on each side but stops at the bend between two 115 cm halls. **Test the L-turn** from Sofa starts the same demonstration.
 3. As you approach the turn, the inside wall opens to show the sofa. Its outline stays visible and collision checks remain active. The corner turns amber on contact. When the flat route stops and an upright route fits, **Stand on end** backs the sofa out, lifts it and guides it around the corner.
 4. Choose **Move** to drag the sofa across the floor. In the emulator, drag up to push it away and down to pull it closer. Choose **Rotate** and drag horizontally to turn it, or tap **−15°** or **+15°**. **Lift** and **Lower** change the carry angle. Dragging takes over from playback. **Reset** restores the flat starting pose.
-5. **Follow** moves the viewpoint with the sofa. Choose **Hold view** to stay in one place while moving it. Select **Follow** again to catch up.
+5. **Follow** tracks the sofa during guided travel. Grab the sofa to keep the room still while you drag. Release it and the view eases back into position. **Hold view** keeps the same viewpoint across multiple moves.
 6. Open **Measure → Loft → Entry** and tap the two pins in either order to measure 140 cm. **Apply plan** loads that virtual room, including its 128 cm exit hall. The same sofa can now turn flat. **Cancel** preserves the prior scene and pose.
 7. Choose **Elevator** to compare flat and upright entry into a 155 × 150 cm cabin. Select **Measure** to inspect the door, width and depth.
 
@@ -32,11 +32,20 @@ On the first launch, **Quick Start** asks you to drag the sofa, release it, then
 
 | Edit the room in centimetres | Compare the two carries |
 | --- | --- |
-| ![Custom door and independent entry and exit widths](docs/pico/my-home.png) | ![Fit Report compares flat and upright clearance](docs/pico/fit-report.png) |
+| ![A 90 cm door and two 130 cm halls](docs/pico/my-home.png) | ![The turn leaves 5.7 cm flat and 25 cm on end. Door width limits both routes to 5 cm.](docs/pico/fit-report.png) |
 
 Open **My Home**. Tap a number to use the keypad or adjust it by 1 cm with **+** and **−**. The doorway, two halls and ceiling change in the 3D preview. The model centres the opening in the entry hall and reserves 10 cm of wall above the door. **Apply plan** saves the dimensions and restarts the move. **Cancel** keeps the previous plan.
 
 Try the default sofa and door with both halls set to 120 cm. The flat carry stops at the corner. Change both widths to 121 cm and the calculated flat route has only 0.46 cm to spare. **Fit Report** compares the smallest gap on each guided route, including the highest point of a lift. It also shows an approximate flat length limit when one exists. Touching a surface counts as blocked. A gap under 2 cm prompts a recheck.
+
+The planner uses the available turning space. The **Door gap** is the distance on each side of the centred sofa. The **Corner gap** is the smallest horizontal gap while pivoting. **Min gap** covers the entire guided move, including the door height and ceiling. **Tightest at** identifies the limiting surface or the obstacle that stops a blocked route.
+
+| Both hall widths | Flat corner gap | Flat minimum gap | Tightest at |
+| --- | --- | --- | --- |
+| 120 cm | — | Blocked | Corner |
+| 121 cm | 0.46 cm | 0.46 cm | Corner |
+| 130 cm | 5.7 cm | 5.0 cm | Door width |
+| 200 cm | 46.7 cm | 5.0 cm | Door width |
 
 Use these results to plan a trial. The model uses a rigid box and straight walls. Measure the clear opening after allowing for trim, hardware, packing and other obstacles. Manual movement stops just before contact and can stop sooner than a calculated route with a fraction of a millimetre to spare.
 
@@ -178,7 +187,9 @@ The original console demo remains available under `run`. Tests exercise distance
 - `PassageGuide.kt` computes the approach and turn. `GuidedRoute.kt` provides the same motion for playback, practice and timeline scrubbing.
 - `desktop/` contains the 3D meshes, camera, depth and shadow passes, English UI and input handling. These desktop classes depend on Java AWT and Swing.
 
-FitPath adapts the two-point measurement workflow from ARMeasureToolbox. Its [PICO scene](pico/src/main/kotlin/com/marchdave/fitpath/FitPathApp.kt) attaches the two markers to the selected model. [RoomPlan](pico/src/main/kotlin/com/marchdave/fitpath/RoomPlan.kt) calculates their distance with the shared geometry code and supplies the plan dimensions to the route solver.
+### Project origins
+
+FitPath began with a Kotlin desktop simulation of moving furniture through a doorway. The native PICO experience adds life-size rooms, direct manipulation and guided rehearsals. My earlier app, ARMeasureToolbox, informed the two-point measurement interaction. In FitPath, the [PICO scene](pico/src/main/kotlin/com/marchdave/fitpath/FitPathApp.kt) attaches two markers to a virtual room. [RoomPlan](pico/src/main/kotlin/com/marchdave/fitpath/RoomPlan.kt) calculates the distance between them and supplies the dimensions to the route solver.
 
 ## Development and AI-assisted testing
 
@@ -186,10 +197,12 @@ The first Git snapshot captures the working desktop prototype. During developmen
 
 After integration, a [round-trip test](src/test/kotlin/fitpath/desktop/HandMoveTest.kt) used simulated pinches to move the sofa through the corner and back. It caught a tiny residual tilt at the starting position. [The movement code](src/main/kotlin/fitpath/desktop/HandMove.kt) now uses the exact target pose on the last step. The original equality check stayed in place. All 100 desktop tests passed in a fresh build of the first snapshot.
 
-For the PICO port, Codex agents worked in parallel on the sofa mesh, the three floor models and the native input APIs. The shared solver drove the 3D scene. Checks in the emulator revealed a clipped preview and an occluded measurement marker. Those checks informed the final stage placement. [CoachTest](pico/src/test/kotlin/com/marchdave/fitpath/CoachTest.kt) covers switching carry orientation, manual input, pause and replay, measurement confirmation and the fit results in each room.
+For the native PICO app, Codex agents worked in parallel on the sofa mesh, the three floor models and the native input APIs. The shared solver drove the 3D scene. Checks in the emulator revealed a clipped preview and an occluded measurement marker. Those checks informed the final stage placement. [CoachTest](pico/src/test/kotlin/com/marchdave/fitpath/CoachTest.kt) covers switching carry orientation, manual input, pause and replay, measurement confirmation and the fit results in each room.
 
 After the first tabletop prototype, the walkthrough moved the room and sofa onto the same full-scale floor. The PICO emulator was used to check drag rotation, the cutaway at the bend, marker visibility and the switch between fixed and following views. [WalkViewTest](pico/src/test/kotlin/com/marchdave/fitpath/WalkViewTest.kt) checks that camera movement preserves distances, that the inside corner still blocks the sofa and that holding the view survives a change of carry angle.
 
 In the emulator bedroom, the first Room preview placed the sofa over the bed. A diagnostic build reported zero plane and mesh anchors in that scene. Room now asks the user to mark clear floor before placing the sofa. [RoomPlacementTest](pico/src/test/kotlin/com/marchdave/fitpath/RoomPlacementTest.kt) checks the four corners while dragging, the intermediate angles of a half turn and the need to confirm a larger area after resizing.
 
 For **My Home**, Codex agents worked in parallel on clearance calculations, adjustable room meshes, synthesized cues and interaction tests. The first integrated APK passed its unit tests but showed an empty scene in PICO Emulator 6.3.1. Attaching the main stage before loading the adjustable room restored the scene. [FitReportTest](src/test/kotlin/fitpath/FitReportTest.kt) checks the height reached while lifting and the 120 to 121 cm change at the bend. [HomeJourneyTest](pico/src/test/kotlin/com/marchdave/fitpath/HomeJourneyTest.kt) covers the tutorial, plan edits, saved settings, route suggestions and replay.
+
+A later review found that the guide aimed for a 2 cm gap even in wide halls. The planner now searches for the largest feasible turning margin. Tests compare it with actual poses along the path. [DragViewTest](pico/src/test/kotlin/com/marchdave/fitpath/DragViewTest.kt) checks a 50 cm push with the view fixed, release and cancellation, and panel visibility near narrow doorways. Emulator checks in an 80 cm entry and 88 cm exit exposed partially hidden marker buttons. Moving the labels inward preserved both measured spans.
