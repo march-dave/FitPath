@@ -21,24 +21,24 @@ import fitpath.Obstacle
 import fitpath.Phase
 import java.util.Locale
 
-internal const val PANEL_WIDTH = 520
+internal const val PANEL_WIDTH = 574
 internal const val PIN_SIZE = 76
 internal const val PLAQUE_WIDTH = 350
-private val Ink = Color(0xFF102231)
-private val Soft = Color(0xFF22394A)
-private val Mint = Color(0xFF63E7C5)
-private val Muted = Color(0xFFBCCFD8)
-private val Gold = Color(0xFFFFC269)
+internal val Ink = Color(0xFF102231)
+internal val Soft = Color(0xFF22394A)
+internal val Mint = Color(0xFF63E7C5)
+internal val Muted = Color(0xFFBCCFD8)
+internal val Gold = Color(0xFFFFC269)
 
 @Composable
-private fun Label(text: String, size: Int = 23, color: Color = Color.White, bold: Boolean = false) {
+internal fun Label(text: String, size: Int = 23, color: Color = Color.White, bold: Boolean = false) {
     BasicText(text, style = TextStyle(color = color, fontSize = size.sp,
         lineHeight = (size + 6).sp, fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium))
 }
 
 @Composable
-private fun Key(text: String, modifier: Modifier, selected: Boolean = false, action: () -> Unit) {
-    Box(modifier.height(62.dp).clip(RoundedCornerShape(19.dp))
+internal fun Key(text: String, modifier: Modifier, selected: Boolean = false, action: () -> Unit) {
+    Box(modifier.height(58.dp).clip(RoundedCornerShape(16.dp))
         .background(if (selected) Mint else Soft).clickable(onClick = action),
         contentAlignment = Alignment.Center) {
         Label(text, 23, if (selected) Ink else Color.White, true)
@@ -46,10 +46,10 @@ private fun Key(text: String, modifier: Modifier, selected: Boolean = false, act
 }
 
 @Composable
-internal fun DoorPlaque() {
+internal fun DoorPlaque(plan: RoomPlan) {
     Box(Modifier.size(PLAQUE_WIDTH.dp, 80.dp).clip(RoundedCornerShape(20.dp))
         .background(Ink), contentAlignment = Alignment.Center) {
-        Label("90 × 210 cm", 41, Mint, true)
+        Label("${plan.width.toInt()} × ${plan.height.toInt()} cm", 40, Mint, true)
     }
 }
 
@@ -59,14 +59,19 @@ internal fun ControlPanel(coach: Coach) {
     val survey = coach.survey
     val shape = RoundedCornerShape(40.dp)
     Column(Modifier.width(PANEL_WIDTH.dp).clip(shape).background(Ink)
-        .border(2.dp, Color(0xFF466172), shape).padding(28.dp),
-        verticalArrangement = Arrangement.spacedBy(if (!sofa && survey == null) 10.dp else 18.dp)) {
+        .border(2.dp, Color(0xFF466172), shape).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(if (!sofa || coach.draft != null) 11.dp else 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.ic_fitpath), null, Modifier.size(60.dp))
+            Image(painterResource(R.drawable.ic_fitpath), null, Modifier.size(50.dp))
             Spacer(Modifier.width(8.dp))
-            Label("FitPath", 42, bold = true)
+            Label("FitPath", 37, bold = true)
             Spacer(Modifier.weight(1f))
-            if (survey != null) Label("MEASURE", 20, Mint, true)
+            SoundKey(coach)
+            Spacer(Modifier.width(10.dp))
+            if (coach.lesson != null) Label("QUICK START", 21, Mint, true)
+            else if (coach.draft != null) Label("MY HOME", 21, Mint, true)
+            else if (coach.reportOpen) Label("FIT REPORT", 21, Mint, true)
+            else if (survey != null) Label("MEASURE", 20, Mint, true)
             else Row(Modifier.clip(RoundedCornerShape(16.dp)).background(Soft).padding(4.dp)) {
                 val choices = if (sofa) listOf("Studio", "Room") else listOf("Follow", "Hold view")
                 for ((index, name) in choices.withIndex()) {
@@ -81,10 +86,30 @@ internal fun ControlPanel(coach: Coach) {
                 }
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        coach.lesson?.let {
+            Tutorial(coach, it)
+            return@Column
+        }
+        coach.draft?.let {
+            HomeEditor(coach, it)
+            return@Column
+        }
+        if (coach.reportOpen) {
+            ReportPanel(coach)
+            return@Column
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Scene.entries.forEach { scene ->
-                Key(scene.label, Modifier.weight(if (scene == Scene.ELEVATOR) 1.25f else 1f),
-                    coach.visibleScene == scene) { coach.select(scene) }
+                val weight = when (scene) {
+                    Scene.HOME -> 1.48f
+                    Scene.ELEVATOR -> 1.36f
+                    Scene.CORNER -> 1.07f
+                    else -> .88f
+                }
+                Key(scene.label, Modifier.weight(weight), coach.visibleScene == scene) {
+                    if (scene == Scene.HOME && survey == null) coach.openHome()
+                    else coach.select(scene)
+                }
             }
         }
         if (survey != null) {
@@ -148,6 +173,7 @@ internal fun ControlPanel(coach: Coach) {
         if (sofa) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (coach.inRoom) Key("Edit area", Modifier.weight(.78f)) { coach.editArea() }
+                else Key("Tutorial", Modifier.weight(.63f)) { coach.startTutorial() }
                 Key("Test the L-turn  →", Modifier.weight(1f), true) {
                     coach.select(Scene.CORNER)
                     coach.play(false)
@@ -192,7 +218,7 @@ private fun RouteStatus(coach: Coach) {
         Phase.RETURN -> "Lower the sofa"
     }
     val obstacle = when (coach.route.obstacle) {
-        Obstacle.CORNER -> if (coach.progress == 0.0) "Too long for the turn" else "Blocked at the turn"
+        Obstacle.CORNER -> "Blocked at the turn"
         Obstacle.CABIN -> "Too long for the cabin"
         Obstacle.CEILING -> "Ceiling too low"
         Obstacle.DOOR -> "Blocked at the door"
@@ -200,6 +226,7 @@ private fun RouteStatus(coach: Coach) {
         null -> if (coach.spec.upright) "Fits on end" else "Fits flat"
     }
     val heading = when {
+        coach.firstTry -> "Will it fit?"
         coach.returning -> "Back up to the start"
         coach.delivered -> "Delivered"
         coach.manual && coach.gap < .1 -> "At the wall"
@@ -207,24 +234,26 @@ private fun RouteStatus(coach: Coach) {
         coach.playing || (coach.progress > 0.0 && coach.progress < 1.0) -> tip
         else -> obstacle
     }
-    val info = when (coach.scene) {
-        Scene.LOFT -> "Halls 140 / 128 cm"
-        Scene.ELEVATOR -> "Cabin 155 × 150 cm"
-        else -> "Halls 115 / 115 cm"
-    }
-    val warning = !coach.playing && !coach.manual && !coach.route.fits && !coach.returning
+    val spec = coach.spec
+    val info = if (coach.scene == Scene.ELEVATOR) "Cabin 155 × 150 cm"
+        else "Halls ${spec.hall.toInt()} / ${spec.exitHall.toInt()} cm"
+    val warning = !coach.playing && !coach.manual && !coach.route.fits && coach.progress == 1.0
     val color = if (warning || coach.gap < .1) Gold else Mint
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Label("Door 90 cm", 21, Muted)
+                Label("Door ${spec.door.toInt()} × ${spec.doorHeight.toInt()} cm", 21, Muted)
                 Label(info, 21, Muted)
             }
-            Key("Measure", Modifier.width(146.dp)) { coach.measure() }
+            if (coach.scene == Scene.HOME) {
+                Key("Edit", Modifier.width(82.dp)) { coach.openHome() }
+                Spacer(Modifier.width(8.dp))
+            }
+            Key("Measure", Modifier.width(134.dp)) { coach.measure() }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val gap = String.format(Locale.US, "%.1f cm gap", coach.gap)
+                val gap = coach.gap.cm() + " gap"
                 val state = when {
                     coach.pose.tilt > 89 -> "On end"
                     coach.pose.tilt > 1 -> "Lifting"
@@ -232,10 +261,12 @@ private fun RouteStatus(coach: Coach) {
                 }
                 Label(heading, 27, color, true)
                 val angle = if (coach.manual) String.format(Locale.US, "  %.0f°", coach.pose.turn) else ""
-                Label("$state$angle   ·   $gap", 21, Muted)
-                if (coach.view.openCorner > .025) {
-                    Label(if (coach.cornerGap < .1) "Corner contact" else "Wall cutaway",
-                        19, if (coach.cornerGap < .1) Gold else Muted)
+                Label(if (coach.firstTry) "Start with the sofa flat." else "$state$angle   ·   $gap", 21, Muted)
+                if (coach.delivered) {
+                    Label("Try another layout or view the report", 18, Mint)
+                } else if (coach.view.openCorner > .025) {
+                    Label(if (coach.cornerContact) "Corner contact" else "Wall cutaway",
+                        19, if (coach.cornerContact) Gold else Muted)
                 }
             }
             LivePlan(coach, Modifier.size(126.dp, 120.dp))
@@ -250,24 +281,26 @@ private fun RouteStatus(coach: Coach) {
 
 @Composable
 private fun RouteButtons(coach: Coach) {
-    val spec = coach.spec
-    val useEnd = !coach.manual && !coach.playing && !coach.returning &&
-        (coach.progress == 0.0 || coach.progress == 1.0) && !spec.upright && !coach.route.fits &&
-        plan(spec.copy(upright = true)).fits
+    val upright = coach.suggestUpright
     val next = when {
         coach.playing -> "Pause"
         coach.returning -> "Resume"
-        useEnd -> "Stand on end"
+        upright -> "Stand on end"
         coach.manual -> "Play route"
         coach.progress == 1.0 -> "Replay"
         coach.progress > 0.0 -> "Resume"
-        else -> if (spec.upright) "Play on end" else "Play flat"
+        else -> "Try moving flat"
     }
-    val other = if (useEnd || spec.upright) "Play flat" else "On end"
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Key(next, Modifier.weight(1.4f), true) { coach.play(useEnd || spec.upright) }
-        if (coach.returning) Key("Start over", Modifier.weight(1f)) { coach.reset() }
-        else Key(other, Modifier.weight(1f)) { coach.play(!useEnd && !spec.upright) }
+        if (coach.delivered) {
+            Key("Fit Report", Modifier.weight(1f), true) { coach.report(true) }
+            Key("Try another layout", Modifier.weight(1.3f)) { coach.openHome() }
+        } else {
+            Key(next, Modifier.weight(1.4f), true) { coach.play(upright || coach.spec.upright) }
+            if (coach.returning || coach.playing) {
+                Key("Start over", Modifier.weight(1f)) { coach.reset() }
+            } else Key("Fit Report", Modifier.weight(1f)) { coach.report(true) }
+        }
     }
 }
 
