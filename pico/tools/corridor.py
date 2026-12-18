@@ -1,4 +1,4 @@
-"""Generate full-scale FitPath L-turn and Loft environments with Python 3.
+"""Generate the fixed L-turn and Loft rooms and the adjustable My Home parts.
 
 Units are metres, Y up. The floor is at zero, and the inner elbow is (0,0,0).
 The inside walls and the cutaway outlines share the same footprint.
@@ -291,18 +291,26 @@ def doorway():
         wall('z',z,a-.075,b+.075,k,low=2.175)
     # Natural oak reveal, brushed brass bead and a narrow luminous line.
     for sign in (-1,1):
-        x=mid+sign*.45
-        u,v=sorted((x,x+sign*.075))
-        box('Oak',u,0,3.05,v,2.10,3.15,'b27d50')
-        l,r=sorted((x+sign*.016,x+sign*.075))
-        box('Oak',l,0,3.15,r,2.116,3.182,'b27d50')
-        for off,width,m,tone in [(.016,.011,'Brass','f0c78a'),(.029,.016,'Glow','64d0b5')]:
-            l,r=sorted((x+sign*off,x+sign*(off+width)))
-            box(m,l,.002,3.182,r,2.129 if m=='Glow' else 2.116,3.185,tone)
+        jamb(sign,mid+sign*.45)
+    lintel(a,b)
+    sill(a,b)
+
+def jamb(sign,x):
+    u,v=sorted((x,x+sign*.075))
+    box('Oak',u,0,3.05,v,2.10,3.15,'b27d50')
+    l,r=sorted((x+sign*.016,x+sign*.075))
+    box('Oak',l,0,3.15,r,2.116,3.182,'b27d50')
+    for off,width,m,tone in [(.016,.011,'Brass','f0c78a'),(.029,.016,'Glow','64d0b5')]:
+        l,r=sorted((x+sign*off,x+sign*(off+width)))
+        box(m,l,.002,3.182,r,2.129 if m=='Glow' else 2.116,3.185,tone)
+
+def lintel(a,b):
     box('Oak',a-.075,2.10,3.05,b+.075,2.175,3.15,'bd8a5c')
     box('Oak',a-.075,2.116,3.15,b+.075,2.175,3.182,'bd8a5c')
     box('Brass',a-.027,2.116,3.182,b+.027,2.127,3.185,'f0c78a')
     box('Glow',a-.045,2.129,3.182,b+.045,2.145,3.185,'64d0b5')
+
+def sill(a,b):
     box('Oak',a,-.018,3.05,b,0,3.15,'b88c60')
     for z in (3.05,3.14):
         face('Brass',[(a,.001,z),(b,.001,z),(b,.001,z+.01),(a,.001,z+.01)],up,'ddbb84')
@@ -315,14 +323,28 @@ def arrow(x,z,angle):
 
 def directions():
     # An inlaid itinerary with an elliptical bend for asymmetric halls.
+    entry_path()
+    exit_path()
+    bend_markers()
+    turn_badge()
+    destination_badge()
+    wall_inlay()
+
+def entry_path():
     for z in (6.15,5.15,4.17,3.50,2.53,1.66,.82,.24):
         arrow(mid,z,0)
+
+def exit_path():
     for x in (.38,1.09,1.80):
         arrow(x,back/2,pi/2)
+
+def bend_markers():
     for j in range(6):
         a=(j+.4)*pi/12
         x,z=mid*cos(a),back*.5*sin(a)
         face('Teal',[(x+.027*cos(t*pi/6),.002,z+.027*sin(t*pi/6)) for t in range(12)],up,'237c72')
+
+def turn_badge():
     # Direction badge is flush mounted to the rear wall.
     z=back+.001
     for y,r,m,tone,d in [(1.56,.30,'Brass','dbaf76',.0005),(1.56,.28,'Teal','195f5b',.0015)]:
@@ -331,12 +353,16 @@ def directions():
         for k in (-1,1):
             pts=[(0,0),(-.105,k*.13),(-.041,k*.13),(.07,0)]
             face('Porcelain',[(mid+dx+x+.08,1.56+y,z+.003) for x,y in pts],front,'fff5e4')
+
+def destination_badge():
     # Echo the mark on the end wall with a check for the destination.
     for r,m,tone,d in [(.296,'Brass','dbaf76',.0015),(.276,'Teal','175c55',.003)]:
         face(m,[(END-d,1.56+r*sin(i*pi/24),back/2+r*cos(i*pi/24)) for i in range(48)],(-1,0,0),tone)
     for part in [[(-.138,.013),(-.096,.055),(-.043,.002),(-.043,-.086)],
                  [(-.043,.002),(.107,.152),(.15,.108),(-.043,-.086)]]:
         face('Porcelain',[(END-.0045,1.53+v,back/2+u) for u,v in part],(-1,0,0),'fff5e4')
+
+def wall_inlay():
     # In the open view this brass and teal inlay locates the actual wall edge.
     for t in (0,.78,1.56,2.34,3.12,3.9):
         for axis,limit in [('x',END),('z',3.04)]:
@@ -359,6 +385,13 @@ def build():
     wall('x',left,3.15,FOYER,1)
     wall('x',right_edge,3.15,FOYER,-1,'bac9bf')
     wall('z',FOYER,left,right_edge,-1)
+    hall_walls()
+    doorway()
+    directions()
+    dress_foyer()
+    dress_hall()
+
+def hall_walls():
     wall('x',-hall,back,3.05,1)
     wall('x',END,back,3.05,-1,'91aea4',accent=True)
     # A recessed print keeps the 115/128 cm exit free of any frame thickness.
@@ -366,11 +399,8 @@ def build():
     wall('z',back,1.2,2.6,high=1.08)
     wall('z',back,1.2,2.6,low=1.88)
     wall('z',back,2.6,END)
-    doorway()
-    directions()
-    decorate()
 
-def decorate():
+def dress_foyer():
     box('Oak',left,0,3.151,left+.91,H,3.167,'745336')
     for i in range(15):
         x=left+.012+i*.06
@@ -382,6 +412,8 @@ def decorate():
         box('Glazing',left+.073,.177,z,left+.079,2.43,z+.835,'d3e0e2')
     # Gallery print with a wood frame and a layered landscape.
     picture(mid+1.51,1.51,3.151,1.14,.91)
+
+def dress_hall():
     picture(1.90,1.48,back-.032,1.4,.80)
     # Two groups of slender timber inlays on the long wall, outside the turn.
     for start in (back+.17,2.46):
@@ -411,6 +443,85 @@ def configure(entry,exit_hall):
     mid=-hall/2
     left,right_edge=mid-2.7,mid+2.7
 
+
+def home_parts():
+    """Export independently stretchable pieces for HomeModels.kt.
+
+    Author with the normal 115 cm hall and 90 x 210 cm door so the grain,
+    corner shading and fixture density match the presets. For variable spans
+    only, store a local 0..1 (or -1..0) interval about a fixed reference point.
+    The runtime scales these spans in metres. The pivot stays at (0, 0, 0).
+    """
+    configure(1.15,1.15)
+    rng.seed(482)
+    mesh.clear()
+
+    def part(name, origin=(0,0,0), size=(1,1,1), textured=False):
+        # Faces in each stretch direction are axis aligned. Keep the original
+        # normals, colours and texture coordinates for every panel.
+        for vertices, _, _ in mesh.values():
+            for i,row in enumerate(vertices):
+                xyz=tuple((row[k]-origin[k])/size[k] for k in range(3))
+                vertices[i]=(*xyz,*row[3:])
+        write('home_'+name,textures=textured)
+        mesh.clear()
+
+    # The staging room slides sideways to remain centred on the door.
+    floor(left,3.15,right_edge,FOYER,30)
+    ceiling(left,3.15,right_edge,FOYER)
+    for x in [mid-1.69,mid,mid+1.69]:
+        for z in (4.06,6.16,8.40):fixture(x,z)
+    wall('x',left,3.15,FOYER,1)
+    wall('x',right_edge,3.15,FOYER,-1,'bac9bf')
+    wall('z',FOYER,left,right_edge,-1)
+    dress_foyer()
+    entry_path()
+    part('foyer',(mid,0,0),(1,H,1),True)
+
+    # The outer walls, floor and ceiling span the entire hall. The inner
+    # corner is a separate entity shared with the original L-turn.
+    floor(-hall,back,END,3.05,20)
+    ceiling(-hall,back,END,3.05)
+    for x in [mid,1.53,3.34]:
+        for z in (back/2,.91,2.35):fixture(x,z)
+    hall_walls()
+    dress_hall()
+    part('hall',(END,0,3.05),(END+hall,H,3.05-back),True)
+
+    # Re-centre the badges without stretching their circles or arrows.
+    turn_badge()
+    part('turn',(mid,0,back))
+    exit_path()
+    destination_badge()
+    part('exit',(0,0,back/2))
+    bend_markers()
+    part('dots',size=(hall,1,-back))
+
+    # Front wings extend from the foyer sides to the outside of each jamb.
+    # Reuse a single back-facing panel on the two sides of the opening.
+    a,b=mid-.45,mid+.45
+    l,r=a-.075,b+.075
+    wall('z',3.15,left,l)
+    part('left',(left,0,0),(l-left,H,1),True)
+    wall('z',3.15,r,right_edge)
+    part('right',(right_edge,0,0),(right_edge-r,H,1),True)
+    wall('z',3.05,r,END,-1)
+    part('rear',(r,0,0),(END-r,H,1))
+    for z,normal in [(3.15,1),(3.05,-1)]:
+        wall('z',z,l,r,normal,low=2.175)
+    part('above',(mid,2.175,0),(r-l,H-2.175,1))
+
+    # Trim is always 75 mm wide. The inside edges of the timber, including
+    # the underside of the lintel, define the exact clear opening.
+    jamb(-1,a)
+    part('post_left',(a,0,0),(1,2.10,1))
+    jamb(1,b)
+    part('post_right',(b,0,0),(1,2.10,1))
+    lintel(a,b)
+    part('lintel',(mid,2.10,0),(r-l,1,1))
+    sill(a,b)
+    part('sill',(mid,0,0),(b-a,1,1))
+
 if __name__=='__main__':
     for scene,entry,exit_hall in [('corner',1.15,1.15),('loft',1.40,1.28)]:
         configure(entry,exit_hall)
@@ -424,3 +535,4 @@ if __name__=='__main__':
         mesh.clear()
         model()
         write(model.__name__)
+    home_parts()
