@@ -6,9 +6,9 @@ FitPath is a native spatial app built for the PICO Space Program with Kotlin and
 
 FitPath's original code and assets are available under the [MIT License](LICENSE). The PICO Spatial SDK and other third-party components retain their own licenses.
 
-| Earlier PICO tabletop prototype | Life-size L-turn |
+| The corner stops a 180 cm sofa | The same sofa turns on end |
 | --- | --- |
-| ![The 180 cm sofa stops at the bend on the drafting table](docs/pico/tabletop.png) | ![The same corner at full scale with an amber contact marker](docs/pico/l-turn.png) |
+| ![A red marker shows contact with the inside corner](docs/pico/l-turn.png) | ![The translucent guide demonstrates the upright carry in PICO Emulator](docs/pico/on-end.png) |
 
 ## Run on PICO
 
@@ -24,11 +24,14 @@ On the first launch, **Quick Start** asks you to drag the sofa, release it, then
 
 1. In **Sofa**, select **Length**, **Depth** or **Height** and use **+** or **−** to resize the sofa. **Studio** places it on a rug. **Room** lets you check a clear area on the stage floor before placing it.
 2. Choose **L-turn** and press **Try moving flat**. The 180 × 80 × 85 cm sofa clears a 90 cm door with 5 cm on each side but stops at the bend between two 115 cm halls. **Test the L-turn** from Sofa starts the same demonstration.
-3. As you approach the turn, the inside wall opens to show the sofa. Its outline stays visible and collision checks remain active. The corner turns amber on contact. When the flat route stops and an upright route fits, **Stand on end** backs the sofa out, lifts it and guides it around the corner.
-4. Choose **Move** to drag the sofa across the floor. In the emulator, drag up to push it away and down to pull it closer. Choose **Rotate** and drag horizontally to turn it, or tap **−15°** or **+15°**. **Lift** and **Lower** change the carry angle. Dragging takes over from playback. **Reset** restores the flat starting pose.
-5. **Follow** tracks the sofa during guided travel. Grab the sofa to keep the room still while you drag. Release it and the view eases back into position. **Hold view** keeps the same viewpoint across multiple moves.
-6. Open **Measure → Loft → Entry** and tap the two pins in either order to measure 140 cm. **Apply plan** loads that virtual room, including its 128 cm exit hall. The same sofa can now turn flat. **Cancel** preserves the prior scene and pose.
-7. Choose **Elevator** to compare flat and upright entry into a 155 × 150 cm cabin. Select **Measure** to inspect the door, width and depth.
+3. As you approach the turn, the inside wall opens to show the sofa. Its outline stays visible and collision checks remain active. The red marker shows where the sofa hits the corner. For a flat sofa touching at the front cushion, the marker follows the seat height. When the flat route stops and the upright route fits, choose **Stand on end**. The translucent sofa backs out along the attempted route, lifts in the open foyer and turns the corner. A free drag has no recorded return path, so its preview starts at the entrance.
+4. After **Delivered**, choose **Your turn** to practise the same route. Drag the solid sofa up or right toward the translucent guide. Drag down or left to reverse. Release and grab again between steps. FitPath waits for 1.5 cm of movement from the grab point before choosing a direction. **Restart practice** returns to the beginning of the same carry. **Watch again** replays the demonstration.
+5. Open **Controls** for the full panel and **Compact** to shrink it again. Choose **Move** to drag the sofa across the floor. In the emulator, drag up to push it away and down to pull it closer. Choose **Rotate** and drag horizontally to turn it, or tap **−15°** or **+15°**. **Lift** and **Lower** change the carry angle. Dragging takes over from playback. **Reset** restores the flat starting pose.
+6. **Follow** tracks the sofa during guided travel. Grab the sofa to keep the room still while you drag. Release it and the view eases back into position. **Hold view** keeps the same viewpoint across multiple moves.
+7. Open **Measure → Loft → Entry** and tap the two pins in either order to measure 140 cm. **Apply plan** loads that virtual room, including its 128 cm exit hall. The same sofa can now turn flat. **Cancel** preserves the prior scene and pose.
+8. Choose **Elevator** to compare flat and upright entry into a 155 × 150 cm cabin. Select **Measure** to inspect the door, width and depth.
+
+The floating tag shows the current gap in centimetres or the rotation in degrees. The floor outline turns red at a stop and green on delivery. The spatial audio sources follow the sofa, impact point and measurement span at cue onset. If PICO object audio is unavailable, FitPath uses stereo panning and distance attenuation.
 
 ### Check your own doorway and bend
 
@@ -41,6 +44,8 @@ Open **My Home**. Tap a number to use the keypad or adjust it by 1 cm with **+**
 Try the default sofa and door with both halls set to 120 cm. The flat carry stops at the corner. Change both widths to 121 cm and the calculated flat route has only 0.46 cm to spare. **Fit Report** compares the smallest gap on each guided route, including the highest point of a lift. It also shows an approximate flat length limit when one exists. Touching a surface counts as blocked. A gap under 2 cm prompts a recheck.
 
 The planner uses the available turning space. The **Door gap** is the distance on each side of the centred sofa. The **Corner gap** is the smallest horizontal gap while pivoting. **Min gap** covers the entire guided move, including the door height and ceiling. **Tightest at** identifies the limiting surface or the obstacle that stops a blocked route.
+
+**My Home** and **Fit Report** favour carrying flat when at least 2 cm remains. They recommend standing the sofa on end only when that route fits and either clears a blockage or improves a flat gap under 2 cm. You can play either route that fits.
 
 | Both hall widths | Flat corner gap | Flat minimum gap | Tightest at |
 | --- | --- | --- | --- |
@@ -64,10 +69,12 @@ Use these results to plan a trial. The model uses a rigid box and straight walls
 
 The presets and **My Home** use life-size virtual rooms. The markers measure known points on those models. FitPath does not scan a physical room. Hand tracking on a physical headset is unverified. The standalone **Doorway** guide and Mac webcam controls described below are desktop features.
 
-The original [3D models](pico/src/main/assets) and [sound effects](pico/src/main/res/raw) can be regenerated using Python 3 from the repository root.
+### Rebuild the scene assets
+
+Run the following commands with Python 3 from the repository root to rebuild the [3D models](pico/src/main/assets) and [sound effects](pico/src/main/res/raw). The scene exporters reuse the [two wall prints](pico/tools/prints/README.md) included in the repository.
 
 ```sh
-for asset in sofa corridor elevator studio furnishings shadow sounds; do python3 -B "pico/tools/$asset.py"; done
+for asset in sofa corridor elevator studio furnishings shadow guidance sounds; do python3 -B "pico/tools/$asset.py"; done
 ```
 
 The [geometry module](geometry/build.gradle.kts) shares the pure Kotlin files with Android while keeping Swing and macOS code out of the APK.
@@ -208,3 +215,9 @@ In the emulator bedroom, the first Room preview placed the sofa over the bed. A 
 For **My Home**, Codex agents worked in parallel on clearance calculations, adjustable room meshes, synthesized cues and interaction tests. The first integrated APK passed its unit tests but showed an empty scene in PICO Emulator 6.3.1. Attaching the main stage before loading the adjustable room restored the scene. [FitReportTest](src/test/kotlin/fitpath/FitReportTest.kt) checks the height reached while lifting and the 120 to 121 cm change at the bend. [HomeJourneyTest](pico/src/test/kotlin/com/marchdave/fitpath/HomeJourneyTest.kt) covers the tutorial, plan edits, saved settings, route suggestions and replay.
 
 A later review found that the guide aimed for a 2 cm gap even in wide halls. The planner now searches for the largest feasible turning margin. Tests compare it with actual poses along the path. [DragViewTest](pico/src/test/kotlin/com/marchdave/fitpath/DragViewTest.kt) checks a 50 cm push with the view fixed, release and cancellation, and panel visibility near narrow doorways. Emulator checks in an 80 cm entry and 88 cm exit exposed partially hidden marker buttons. Moving the labels inward preserved both measured spans.
+
+For guided practice, Codex agents checked the carry recommendation, contact marker and floor arrows in parallel. [GuidanceTest](pico/src/test/kotlin/com/marchdave/fitpath/GuidanceTest.kt) reproduces a 1 mm movement in the wrong direction before a 50 cm drag. In PICO Emulator, a 200 cm exit hall exposed a second problem. The corner outline crossed the clearance label. [WalkViewTest](pico/src/test/kotlin/com/marchdave/fitpath/WalkViewTest.kt) now checks that the label stays in front of that outline and below low ceilings.
+
+### AI-generated wall art
+
+I used OpenAI’s built-in image generator through Codex to create the mountain lake and birch grove paintings. The original PNG files identify the tool as ChatGPT and the model as `gpt-image`. FitPath embeds the paintings as static textures in its 3D scenes. The [wall art notes](pico/tools/prints/README.md) include both prompts and the JPEGs used in the app.
