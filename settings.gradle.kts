@@ -12,4 +12,4 @@ pluginManagement {
     }
 }
 rootProject.name = "FitPath"
-include(":geometry")
+include(":geometry", ":pico")
