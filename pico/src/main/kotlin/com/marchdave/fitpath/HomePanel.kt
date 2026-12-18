@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import fitpath.ClearanceLimit
 import fitpath.FitReport
 import fitpath.Obstacle
 import fitpath.PivotRoute
@@ -69,7 +70,7 @@ internal fun HomeEditor(coach: Coach, data: HomeDimensions) {
     val gap = flat?.minimumGap
     val hint = when {
         error != null -> error
-        gap != null -> "Flat carry   ·   " + gap.cm() + " min gap"
+        gap != null -> "Flat   ·   " + gap.cm() + " min   ·   " + flat.bottleneck()
         else -> "Flat carry   ·   " + requireNotNull(flat).result
     }
     Label(hint, 23, if (gap != null && gap >= 2) Mint else Gold, true)
@@ -124,11 +125,56 @@ private fun Info(name: String, value: String, accent: Color = Color.White) {
     }
 }
 
+internal fun PivotRoute.bottleneck(): String = when (limitingFactor) {
+    ClearanceLimit.DOOR_WIDTH -> "Door width"
+    ClearanceLimit.DOOR_HEIGHT -> "Door height"
+    ClearanceLimit.CEILING -> "Ceiling"
+    ClearanceLimit.CORNER -> "Corner"
+    ClearanceLimit.CABIN_WIDTH -> "Cabin width"
+    ClearanceLimit.CABIN_DEPTH -> "Cabin depth"
+    ClearanceLimit.CABIN_HEIGHT -> "Cabin height"
+    null -> when (obstacle) {
+        Obstacle.DOOR -> "Door"
+        Obstacle.HALL -> "Hall"
+        Obstacle.CORNER -> "Corner"
+        Obstacle.CABIN -> "Cabin"
+        Obstacle.CEILING -> "Ceiling"
+        null -> "—"
+    }
+}
+
+internal fun FitReport.doorGapText() = when {
+    doorSideGap < 0 -> (-2 * doorSideGap).cm() + " too narrow"
+    doorSideGap == 0.0 -> "No gap"
+    else -> doorSideGap.cm() + " each side"
+}
+
 @Composable
-private fun Carry(name: String, route: PivotRoute) {
-    val gap = route.minimumGap
-    val text = if (gap == null) route.result else "Fits   ·   " + gap.cm() + " min gap"
-    Info(name, text, if (gap != null && gap >= 2) Mint else Gold)
+private fun ComparisonRow(label: String, flat: String, upright: String,
+    flatColor: Color = Color.White, uprightColor: Color = Color.White) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(140.dp)) { Label(label, 21, Muted) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { Label(flat, 22, flatColor, true) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { Label(upright, 22, uprightColor, true) }
+    }
+}
+
+@Composable
+private fun RouteComparison(report: FitReport, corner: Boolean) {
+    val flat = report.flat
+    val upright = report.upright
+    fun tint(gap: Double?) = if (gap != null && gap >= 2.0) Mint else Gold
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Soft)
+        .padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        ComparisonRow("Carry", "Flat", "On end")
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Muted.copy(alpha = .26f)))
+        if (corner) {
+            ComparisonRow("Corner gap", flat.cornerGap?.cm() ?: "—", upright.cornerGap?.cm() ?: "—")
+        }
+        ComparisonRow("Min gap", flat.minimumGap?.cm() ?: "Blocked", upright.minimumGap?.cm() ?: "Blocked",
+            tint(flat.minimumGap), tint(upright.minimumGap))
+        ComparisonRow("Tightest at", flat.bottleneck(), upright.bottleneck())
+    }
 }
 
 private val FitReport.moreRoomOnEnd get() = (upright.minimumGap ?: 0.0) > (flat.minimumGap ?: 0.0)
@@ -150,20 +196,19 @@ internal fun ReportPanel(coach: Coach) {
     val tight = gap != null && gap < 2.0
     Label(if (gap == null) "Both routes blocked" else if (tight) "Tight fit" else "Route found",
         35, if (gap == null || tight) Gold else Mint, true)
-    Info("Sofa", "${spec.length.toInt()} × ${spec.depth.toInt()} × ${spec.height.toInt()} cm")
-    Info("Door opening", "${spec.door.toInt()} × ${spec.doorHeight.toInt()} cm")
-    if (spec.place == Place.CORNER) {
-        Info("Entry / exit", "${spec.hall.toInt()} / ${spec.exitHall.toInt()} cm")
-    } else {
-        Info("Cabin", "${spec.cabinWidth.toInt()} × ${spec.cabinDepth.toInt()} cm")
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Info("Sofa", "${spec.length.toInt()} × ${spec.depth.toInt()} × ${spec.height.toInt()} cm")
+        Info("Door opening", "${spec.door.toInt()} × ${spec.doorHeight.toInt()} cm")
+        if (spec.place == Place.CORNER) {
+            Info("Entry / exit", "${spec.hall.toInt()} / ${spec.exitHall.toInt()} cm")
+        } else {
+            Info("Cabin", "${spec.cabinWidth.toInt()} × ${spec.cabinDepth.toInt()} cm")
+        }
+        Info("Ceiling at start", "${spec.ceilingHeight.toInt()} cm")
+        Info("Door gap", report.doorGapText(), if (report.doorSideGap < 2) Gold else Mint)
     }
-    Info("Ceiling at start", "${spec.ceilingHeight.toInt()} cm")
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Soft)
-        .padding(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Carry("Flat", report.flat)
-        Carry("On end", report.upright)
-        report.maxFlatLength?.let { Info("Flat length limit", "≈ " + it.cm()) }
-    }
+    RouteComparison(report, spec.place == Place.CORNER)
+    report.maxFlatLength?.let { Info("Flat length limit", "≈ " + it.cm()) }
     Label(report.advice(), 25, bold = true)
     Label(if (tight) "Under 2 cm to spare. Recheck measurements."
         else "Recheck the gaps. Touching counts as blocked.", 21, if (tight) Gold else Muted)
