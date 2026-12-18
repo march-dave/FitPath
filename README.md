@@ -1,0 +1,118 @@
+# FitPath Hands — Will It Fit Through the Door?
+
+A Kotlin/JVM desktop prototype for an independent PICO adaptation of ARMeasureToolbox. Compare a straight doorway, an L-shaped corridor and an elevator. Try a different sofa or change how you carry it. The desktop implementation uses Swing and a local 3D renderer. It requires no headset, PICO SDK, emulator, account or network service.
+
+## Run
+
+Use JDK 17. Open this Gradle project in Android Studio and select **FitPath 3D**, or use the wrapper from the project directory.
+
+```sh
+./gradlew studio
+```
+
+For webcam control, build the local app on macOS 12 or later with JDK 17 and Xcode Command Line Tools. The packaged app includes Java and a native Vision bridge.
+
+```sh
+./gradlew macApp
+open "build/mac/FitPath Hands.app"
+```
+
+The app image uses the build Mac's architecture. It is intended for local development. Rebuild it after changes. `./gradlew studio` runs the current source directly.
+
+## Hands
+
+The app opens in **Hands** with the camera off. Choose **Watch hand demo** for a guided tutorial with simulated grips. It works offline without a camera. Select **Reset** to put the sofa back at the start. To use a different space, edit the dimensions under **L-turn** or **Elevator**, then select **Hands** again. A change of scene or dimensions starts a new move with the sofa flat.
+
+- **Enable camera** starts local tracking in the packaged Mac app. Allow access in macOS when prompted. Hold your palm toward the camera, keeping your thumb and index fingertips visible. A mirrored hand cursor indicates detection. If access was denied, allow FitPath Hands in System Settings → Privacy & Security → Camera and reopen the app.
+- **Free move** uses one pinch to translate the sofa across the floor. Pinch anywhere, move, release and regrip as needed. Pinch with both hands and twist the line between them to turn. Choose **Stand upright** to lift the sofa before the door. **Lay flat** reverses the lift. Use the small turn buttons for 5° adjustments. The sample 180 cm sofa needs an upright carry through the 115 cm corner.
+- **Follow route** starts over. One pinch moving up or down controls the planned move, including tilt and turn. Opening your fingers pauses. A blocked plan stops at the obstacle. Changing modes or starting the demo resets the sofa.
+- **Mouse** controls work in both views. Drag on the model or floor, Shift-drag horizontally, right-drag, or scroll to rotate. In Follow route mode, drag up to advance and down to reverse.
+- **Keyboard** controls include W/A/S/D or arrows for movement, Q/E for turning, Shift for fine steps, T for tilt, V for plan view, R for reset, H for help and Space for the demo. Esc stops tracking or the demo. Leaving Hands, opening Controls or minimizing the window also ends capture.
+- **Privacy**. Apple Vision estimates up to two hands locally using AVFoundation. Only transient pinch positions, pinch ratios and status cross to the Kotlin UI. Camera images are never saved or sent over a network. The demo uses illustrative cursors on a planned path. The plain Gradle desktop launcher can use mouse, keyboard and demo controls. Camera input needs the Mac app bundle and its permission description.
+
+Hand motion is relative to the simulated floor. The webcam does not measure a real room or track metric depth. Free movement checks swept poses against the model, prevents passing through walls, allows sliding, and includes the edges of the simulated floor in the live clearance. An upright turn uses the same rigid box as the other tabs. The result is a planning aid only.
+
+## L-turn and Elevator
+
+Select **L-turn** to open the first contact in the corner demo. The 180 × 80 × 85 cm sofa fits through the 90 cm door and stops at the inside corner of a 115 cm hall. Press the play button at the bottom to see how it got there.
+
+- Choose **Move My Sofa Upright**. The sofa retraces the blocked path, stands on one end in the open area, passes through the door, turns, and reaches the exit. This recommendation appears only when the other orientation can complete the route. Choose **Try a 150 cm sofa** to compare a smaller model. **Restore 180 cm sofa** brings back the original.
+- **Guide** displays a blue preview and the next movement, remaining distance or angle, and current clearance. Drag the sofa up or right to advance along the route, or down or left to reverse. Scrub the timeline to examine a specific pose. Space controls playback, V changes views, G toggles guidance, T changes carry mode, and R resets the scene.
+- Choose **Elevator**, then **Reset** to try the 155 × 150 cm cabin. The original sofa reaches the back wall while part of it still extends outside. Moving the same sofa upright clears the opening and fits inside the cabin.
+- Click a number to enter a whole number of centimeters. You can also use the plus or minus buttons or drag the number horizontally. **Entry hall** and **Exit hall** are independent. The L-turn and elevator share the sofa dimensions and carry mode. **Doorway** is a separate fixed scene.
+
+### Measure and recalculate
+
+1. Choose **L-turn** and **Reset**, then **Measure** (M). **My plan** shows the current virtual model. **Studio** and **Loft** provide independent example drawings.
+2. Select **Loft** and click the two blue dots marked **Entry hall**. Check the proposed change from 115 to 140 cm and click **Apply**. The result changes to **Turn clears** while the original 180 cm sofa is still flat. The exit hall stays at 115 cm until you change it.
+3. Measure and apply the **Exit hall** at 128 cm. Click **Play full route** to watch, or **View in 3D** to inspect the turn. Only the dimensions you applied are changed.
+4. The sample plans include the door and the top and front views of a sofa. In **Elevator** the plans have cabin width and depth instead of the halls. Free measurements between arbitrary points have a field selector with accepted ranges. Distances are shown to one decimal place and each applied value rounds to the nearest whole centimeter. An out-of-range value cannot be applied.
+
+The ruler uses virtual coordinates. Live room scanning and headset tracking are future work.
+
+### Calculation and limits
+
+All dimensions in the solver are centimeters. A rigid box represents the sofa and contact counts as blocked. The walls appear cut away in 3D to keep the sofa visible. A 210 cm door head, 260 cm lifting ceiling and 230 cm cabin ceiling are part of the collision model.
+
+For perpendicular halls with entry width A, exit width B and sofa depth D, each width must exceed D. The solver minimizes (A cos θ + B sin θ − D) / (sin θ cos θ) over angles strictly between 0° and 90°. The tightest angle depends on both widths. For two equal halls of width H, the flat length must be strictly below 2√2 H − 2D. The solver calculates a continuous path that translates while turning. In the equal-width case, at the 45° bottleneck the two outer walls limit the distance to the inner corner. A blocked route stops at the first contact along the demonstration path. The default limit is about 165.27 cm. A 160 cm model can clear, but the suggested 150 cm option rounds down to a 10 cm size targeting a 2 cm corner margin where possible. The live clearance is the shortest distance to the modeled walls, frame and ceilings at the current pose. Floor contact and decorative objects are excluded. These estimates do not certify a real move.
+
+Elevator entry is straight with a centered sofa. The upright option turns the sofa through 90° in an open staging area and checks its swept height, including the peak at the diagonal. It remains upright afterward. Diagonal parking, partial carrying angles through openings, lifting labor, loose parts, other objects and real-world scans are outside this model.
+
+## Doorway · Find a path
+
+1. Push the sofa straight into the doorway by dragging it up. The first push measures the virtual opening. The sofa stops at contact.
+2. Click **Find a path** or press **G**. The blue sofa shows the proposed alignment, and the inset shows the same move from overhead. The guide lists only the moves the current pose requires.
+3. Choose **Play route** or drag the real or blue sofa one move at a time. Pull down, shift toward the center if prompted, drag right to turn, then drag up to pass through. Release between moves.
+4. Scrub the timeline to examine a tricky moment, or use the Left and Right keys while in the guide. Space pauses, resumes or replays. Use **Exit guide** or Esc to keep the current pose. Press R to reset the scene.
+
+In the default broadside collision the guide allows 61 cm to back out. It accounts for the sweeping outer corner, then turns to 90° and leaves 5 cm on each side of the door. A 6 cm side shift at 90° gives a different route. The sofa backs out 2 cm and shifts back to the center before going through. This is a feasible plan for the virtual doorway, not a search for the shortest possible path.
+
+## Doorway · Manual controls
+
+Select the two markers on the inner edges of the doorway in either order. **Auto-measure** selects both. The clear width is 90 cm. The white dimension labels follow the sofa in both 3D and Plan views. They show its fixed width (180 cm) and depth (80 cm). **Projected width** is the span across the doorway at the current angle. At 90° it equals the depth, 80 cm. All controls, instructions and results appear in English.
+
+| Pose | Expected result |
+| --- | --- |
+| 0°, centered | Blocked. The projected width is 180 cm. |
+| 87°, centered | Tight. About 0.34 cm remains on each side. |
+| 90°, centered | Clear. Each side has 5 cm of space. |
+| 90°, shifted right 6 cm | Blocked. The right side overlaps the frame by 1 cm. |
+
+Choose **Side 90°** and **Center**, then drag the sofa up through the door. The first push measures the opening automatically. Release to pause, drag down to pull back, or choose **Continue** to finish. A vertical drag locks the side shift so a small amount of sideways mouse movement cannot spoil the alignment.
+
+For automatic movement, measure the door and choose **Move through**. A blocked pose offers **Test passage** and stops at the first contact with the frame. The selected view stays active. In 3D, the camera turns toward the opening as the sofa passes. Choose **Return to start** to try again. Changing the angle or side shift resets the sofa to its starting position.
+
+| Control | Effect |
+| --- | --- |
+| Drag sofa up / down or press W / S | Push through the doorway or pull back. Each key press moves 10 cm. |
+| Drag sofa sideways at the start or press Left / Right | Shift in 1 cm increments, up to 30 cm either way |
+| Rotation slider or Up / Down | Change angle in degrees |
+| 1 / 2 / 3 | Set angle to 0° / 87° / 90° |
+| Drag background, scroll, V | Orbit, zoom, or switch between perspective and plan |
+| Space / Enter | Measure, start, continue, interrupt, or return |
+| Esc | Return to the start |
+| R / H | Reset scene / show controls |
+
+## Doorway · What the result means
+
+Manual passage uses a fixed yaw. The guide can combine a retreat, lateral shift, rotation and straight pass. The virtual jambs are 90 cm apart in a 15 cm wall. A negative gap denotes overlap. Touching either edge counts as blocked. Positive clearance under 1 cm on either side is tight. Larger gaps are clear in the model only. The planner checks how far the front corner can reach during the rotation. It maximizes 90 sin(a) + 40 cos(a) over the actual angle interval, adds a 2 cm stand-off from the wall, and rounds the retreat up to whole centimeters. A partially completed clear pass can continue straight. The 2 cm value is a prototype setting. This model omits height, tilting, irregular shapes, trim, obstacles, and the available room before and after the door. It cannot guarantee real-world clearance.
+
+## Verification and future PICO integration
+
+```sh
+./gradlew test
+./gradlew run
+```
+
+The original console demo remains available under `run`. Tests exercise distances, gap thresholds, manual and automatic travel, exact first contact across 1,911 poses against an independent collision check, the mesh footprint and simulated mouse input in 3D and Plan views.
+
+- `Pivot.kt`, `Corner.kt` and `Elevator.kt` describe a route with normalized playback, the limiting dimension, a first contact and an alternative length when one is available. These are pure Kotlin.
+- `FreeMove.kt` handles direct manipulation and collision response. `desktop/HandMove.kt`, `desktop/GripTracker.kt` and `desktop/HandCamera.kt` handle movement, pinch input and the optional `packaging/macos/HandVision.mm` bridge. Tests use synthetic hand samples without camera access.
+- `Clearance.kt` computes the gap to the closest modeled surface. `desktop/MoveCoach.kt` derives instructions from the current route phase and pose.
+- `desktop/PlanRuler.kt` and `desktop/SurveySheet.kt` convert plan clicks into world coordinates, measure distances and apply selected dimensions.
+- `Geometry.kt` measures two points and computes the projected width and gaps in centimetres.
+- `Simulation.kt` holds the virtual scene dimensions, two-point selection and fixed-angle motion. It clips the footprint at the opening to find the first blocked position.
+- `PassageGuide.kt` computes the approach and turn. `GuidedRoute.kt` provides the same motion for playback, practice and timeline scrubbing.
+- `desktop/` contains the 3D meshes, camera, depth and shadow passes, English UI and input handling. These desktop classes depend on Java AWT and Swing.
+
+Keep the published Android project separate. The next PICO milestone is to supply two scene points from the spatial runtime, convert units to centimetres, call the shared geometry functions, and implement native spatial rendering and input. The current desktop app does not produce an Android APK.
