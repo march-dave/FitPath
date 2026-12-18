@@ -49,12 +49,15 @@ private fun mainApp(scope: SpatialAppScope) = with(scope) {
 
 private fun Entity.place(
     x: Float, y: Float, z: Float, scale: Float = 1f, yaw: Float = 0f,
-    pitch: Float = 0f, roll: Float = 0f, sofaSize: PivotSpec? = null
+    pitch: Float = 0f, roll: Float = 0f, sofaSize: PivotSpec? = null, floor: FloorBounds? = null
 ) {
     requireNotNull(components[TransformComponent::class.java]).apply {
-        setScaleVector(if (sofaSize == null) Vector3(scale, scale, scale)
-            else Vector3(sofaSize.length.toFloat() / 180f, sofaSize.height.toFloat() / 85f,
-                sofaSize.depth.toFloat() / 80f))
+        setScaleVector(when {
+            floor != null -> Vector3(floor.width.toFloat(), 1f, floor.depth.toFloat())
+            sofaSize != null -> Vector3(sofaSize.length.toFloat() / 180f,
+                sofaSize.height.toFloat() / 85f, sofaSize.depth.toFloat() / 80f)
+            else -> Vector3(scale, scale, scale)
+        })
         setEulerAngles(EulerAngles(pitch = pitch, yaw = yaw, roll = roll))
         setPosition(Vector3(x, y, z))
     }
@@ -74,6 +77,9 @@ private class Models {
     private lateinit var shadow: Entity
     private lateinit var uprightShadow: Entity
     private lateinit var sofa: Entity
+    private lateinit var floorArea: Entity
+    private lateinit var sofaOutline: Entity
+    private lateinit var grip: Entity
     private lateinit var corner: Entity
     private lateinit var loft: Entity
     private lateinit var elevator: Entity
@@ -89,7 +95,9 @@ private class Models {
     var pinScale = 1f
     var plaqueScale = 1f
     private var shown: Scene? = null
-    fun isSofa(entity: Entity) = ::sofa.isInitialized && entity == sofa
+    fun isDraggable(entity: Entity, marking: Boolean) =
+        if (marking) ::floorArea.isInitialized && entity == floorArea
+        else ::sofa.isInitialized && entity == sofa
 
     suspend fun load() {
         stage = Entity()
@@ -107,6 +115,12 @@ private class Models {
         sofa.components.set(CollisionComponent(
             listOf(ShapeResource.createBox(Vector3(1.8f, .85f, .8f))), PhysicsMaterialResource()))
         sofa.components.set(InteractableComponent())
+        floorArea = Entity.loadSuspend("asset://floor_area.glb")
+        floorArea.components.set(CollisionComponent(
+            listOf(ShapeResource.createBox(Vector3(1f, .04f, 1f))), PhysicsMaterialResource()))
+        floorArea.components.set(InteractableComponent())
+        grip = Entity.loadSuspend("asset://floor_grip.glb")
+        sofaOutline = Entity.loadSuspend("asset://sofa_outline.glb")
         corner = Entity.loadSuspend("asset://corner.glb")
         inside = Entity.loadSuspend("asset://corner_inside.glb")
         loft = Entity.loadSuspend("asset://loft.glb")
@@ -114,7 +128,8 @@ private class Models {
         outline = Entity.loadSuspend("asset://cutaway.glb")
         contact = Entity.loadSuspend("asset://contact.glb")
         elevator = Entity.loadSuspend("asset://elevator.glb")
-        listOf(sofa, shadow, uprightShadow, corner, inside, loft, loftInside, elevator, outline, contact)
+        listOf(sofa, shadow, uprightShadow, floorArea, grip, sofaOutline, corner, inside, loft, loftInside,
+            elevator, outline, contact)
             .forEach { root.addChild(it) }
         stage.addChild(studio)
         stage.addChild(root)
@@ -147,19 +162,36 @@ private class Models {
             } else {
                 panel.place(-.198f, 1.605f, -.713f, panelScale * .237f, yaw = 13f)
             }
-            if (preview) root.place(PREVIEW_X, 0f, PREVIEW_Z)
         }
         pinA.show(survey != null)
         pinB.show(survey != null)
-        sofa.show(survey == null)
+        val room = coach.room
+        val inRoom = preview && !coach.studio
+        val marking = inRoom && room.editing
+        floorArea.show(marking || (inRoom && room.gap(coach.spec) < .005))
+        grip.show(marking)
+        sofaOutline.show(marking)
+        sofa.show(survey == null && !marking)
         val onEnd = !preview && coach.pose.tilt > 45.0
-        shadow.show(survey == null && !onEnd)
+        shadow.show(survey == null && !onEnd && !marking)
         uprightShadow.show(survey == null && onEnd)
         if (preview) {
             plaque.show(false)
-            sofa.place(coach.shiftX, coach.sofaY, coach.shiftZ, yaw = coach.yaw, sofaSize = coach.spec)
-            shadow.place(coach.shiftX, coach.floorY + .002f, coach.shiftZ,
-                yaw = coach.yaw, sofaSize = coach.spec)
+            if (inRoom) {
+                root.place(room.x, 0f, room.z, yaw = room.heading)
+                floorArea.place(0f, 0f, 0f, floor = room.area(coach.spec))
+                if (marking) {
+                    val placement = room.confirm(coach.spec)
+                    sofaOutline.place(0f, 0f, 0f, yaw = placement.yaw.toFloat(),
+                        floor = FloorBounds(coach.spec.length / 100, coach.spec.depth / 100))
+                    return
+                }
+            } else root.place(PREVIEW_X, 0f, PREVIEW_Z)
+            val x = if (inRoom) room.leftRight.toFloat() else coach.shiftX
+            val z = if (inRoom) room.frontBack.toFloat() else coach.shiftZ
+            val yaw = if (inRoom) room.yaw.toFloat() else coach.yaw
+            sofa.place(x, coach.sofaY, z, yaw = yaw, sofaSize = coach.spec)
+            shadow.place(x, coach.floorY + .002f, z, yaw = yaw, sofaSize = coach.spec)
             return
         }
 
@@ -208,7 +240,7 @@ private fun FitPathStage() {
     val panelScale = .96f / PANEL_WIDTH.dp.toMeters
     val pinScale = .145f / PIN_SIZE.dp.toMeters
     val plaqueScale = .90f / PLAQUE_WIDTH.dp.toMeters
-    val target = remember { TargetEntity.any(models::isSofa) }
+    val target = remember { TargetEntity.any { models.isDraggable(it, coach.inRoom && coach.room.editing) } }
     LaunchedEffect(coach.playing) {
         if (!coach.playing) return@LaunchedEffect
         var last = withFrameNanos { it }

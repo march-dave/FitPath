@@ -1,4 +1,4 @@
-"""Build the preview rug and framed print."""
+"""Build the studio props and the Room floor placement controls."""
 from math import cos, sin, pi
 from random import Random
 import rooms as mesh
@@ -47,8 +47,56 @@ def print_frame():
             print_poly([(x,y),(x+3*s,y+1.6),(x+s,y+1.3)],'513d32',3.62)
 
 
+def floor_area():
+    # A one metre outline. Only the border stretches to fit the selected area.
+    for s in (-1, 1):
+        def edge(a, b, start, end, h, tint):
+            tile('matte', start, s*a, end, s*b, h, tint)
+            tile('matte', s*a, start, s*b, end, h, tint)
+        edge(48.6, 50, -50, 50, .13, '103b45')
+        edge(49, 49.7, -49.5, 49.5, .20, '96ffe0')
+        for k in (-1, 1):
+            edge(47.3, 50, k*39, k*50, .24, '123541')
+            edge(47.8, 49.6, k*39.5, k*49.6, .27, '78ffdc')
+        for i in range(-3, 4):
+            edge(47.4, 49, i*10-.26, i*10+.26, .22, '99fadb')
+
+
+def sofa_outline():
+    # One metre square, scaled by the actual sofa length and depth at runtime.
+    # White dashes indicate the outer envelope. Dots indicate the four feet.
+    for s in (-1, 1):
+        for i in range(-10, 10):
+            a = i * 5
+            tile('matte', a, s*48.1, a+3.2, s*50, .35, 'fff6df')
+        for i in range(-5, 5):
+            a = i * 10
+            tile('matte', s*49, a, s*50, a+6.4, .35, 'fff6df')
+        for t in (-1, 1):
+            for r, h, tint in [(2.1, .35, '163844'), (1.4, .4, 'fff6df')]:
+                poly('matte', [(s*80/1.8+r*cos(i*pi/12), h, t*40+2*r*sin(i*pi/12))
+                      for i in range(24)], up, tint)
+
+
+def floor_grip():
+    # Four arrows and a centre dot, sized independently of the room outline.
+    def disc(r, h, tint):
+        poly('matte', [(r*cos(i*pi/32), h, r*sin(i*pi/32)) for i in range(64)], up, tint)
+    disc(21, .12, '163844')
+    disc(20, .16, '71efcd')
+    disc(18.8, .21, '163844')
+    disc(3.3, .25, '8affdc')
+    for i in range(4):
+        a = i*pi/2
+        def symbol(points):
+            poly('matte', [(u*cos(a)-v*sin(a), .26, v*cos(a)+u*sin(a))
+                 for u,v in points], up, 'afffec')
+        symbol([(6,-1.4), (11,-1.4), (11,1.4), (6,1.4)])
+        symbol([(11,-4.6), (16.2,0), (11,4.6)])
+
+
 if __name__ == '__main__':
-    for build in (rug, print_frame):
+    for build in (rug, print_frame, floor_area, floor_grip, sofa_outline):
         mesh.surfaces = {}
         build()
         mesh.export(build.__name__)

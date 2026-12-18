@@ -68,7 +68,29 @@ internal class Coach {
     }
     val delivered get() = if (manual) move.delivered else progress == 1.0 && route.fits
 
-    var studio by mutableStateOf(true)
+    var room by mutableStateOf(RoomPlacement())
+        private set
+    private var useStudio by mutableStateOf(true)
+    var studio: Boolean
+        get() = useStudio
+        set(value) {
+            if (value == useStudio) return
+            useStudio = value
+            if (!value) editArea()
+        }
+    val inRoom get() = scene == Scene.SOFA && !studio
+
+    fun editArea(size: AreaSize = room.size) {
+        room = room.edit(size)
+        turnByDrag = false
+    }
+
+    fun placeSofa() {
+        if (inRoom && room.editing) {
+            room = room.confirm(spec)
+            turnByDrag = false
+        }
+    }
     var yaw by mutableStateOf(-15f)
         private set
     var shiftX by mutableStateOf(0f)
@@ -89,6 +111,15 @@ internal class Coach {
     }
 
     fun reset() {
+        if (inRoom) {
+            room = room.center(spec)
+            turnByDrag = false
+            return
+        }
+        resetRoute()
+    }
+
+    private fun resetRoute() {
         playing = false
         returning = false
         heldView = null
@@ -107,7 +138,8 @@ internal class Coach {
         spec = next
         route = plan(spec)
         move = FreeMove(spec)
-        reset()
+        resetRoute()
+        if (inRoom && !room.editing && room.gap(next) < 0.0) editArea()
         if (keepView) heldView = previous
     }
 
@@ -116,6 +148,7 @@ internal class Coach {
             survey = Survey(RoomPlan(next))
             return
         }
+        if (scene != next) editArea()
         scene = next
         floorPlan = RoomPlan(next)
         configure(floorPlan.applyTo(spec))
@@ -209,7 +242,11 @@ internal class Coach {
     fun turn(degrees: Int) = rotate(degrees.toFloat())
 
     fun rotate(degrees: Float) {
-        if (survey != null) return
+        if (survey != null || !degrees.isFinite()) return
+        if (inRoom) {
+            room = room.turn(spec, degrees)
+            return
+        }
         if (scene == Scene.SOFA) {
             yaw = (yaw - degrees) % 360f
             placeOnFloor(shiftZ)
@@ -219,7 +256,7 @@ internal class Coach {
     fun lift() = adjust { it.copy(tilt = if (it.tilt > 45) 0.0 else 90.0) }
 
     fun drag(dx: Float, dy: Float, dz: Float) {
-        if (survey != null) return
+        if (survey != null || !dx.isFinite() || !dy.isFinite() || !dz.isFinite()) return
         if (turnByDrag) {
             rotate(dx * 120f)
             return
@@ -227,8 +264,12 @@ internal class Coach {
         if (scene == Scene.SOFA) {
             // An emulator mouse has no independent depth axis. Project its
             // vertical movement onto the floor, keeping the legs grounded.
-            shiftX = (shiftX + dx).coerceIn(-.42f, .42f)
             val depth = if (dz == 0f) 2.5f * dy else dz
+            if (inRoom) {
+                room = room.move(spec, dx, depth)
+                return
+            }
+            shiftX = (shiftX + dx).coerceIn(-.42f, .42f)
             placeOnFloor(shiftZ + depth)
         } else {
             // In the emulator a vertical mouse pull advances along the corridor.

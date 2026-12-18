@@ -109,7 +109,22 @@ internal fun ControlPanel(coach: Coach) {
             Key("−", Modifier.width(58.dp)) { coach.resize(-1) }
             Key("+", Modifier.width(58.dp)) { coach.resize(1) }
         }
-        if (sofa) {
+        if (coach.inRoom && coach.room.editing) {
+            ChooseFloor(coach)
+            return@Column
+        }
+        if (coach.inRoom) {
+            val gap = coach.room.gap(coach.spec) * 100
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (gap < .5) {
+                    Label("Area edge reached", 30, Gold, true)
+                    Label("Move inward or choose a larger area.", 22, Muted)
+                } else {
+                    Label("Room preview", 32, Mint, true)
+                    Label(String.format(Locale.US, "%.1f cm to the marked edge", gap), 23, Muted)
+                }
+            }
+        } else if (sofa) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Label("Life-size preview", 32, Mint, true)
                 Label("Select a dimension and tap + or − to resize.", 23, Muted)
@@ -131,14 +146,38 @@ internal fun ControlPanel(coach: Coach) {
             Key("Reset", Modifier.weight(1f)) { coach.reset() }
         }
         if (sofa) {
-            Key("Test the L-turn  →", Modifier.fillMaxWidth(), true) {
-                coach.select(Scene.CORNER)
-                coach.play(false)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (coach.inRoom) Key("Edit area", Modifier.weight(.78f)) { coach.editArea() }
+                Key("Test the L-turn  →", Modifier.weight(1f), true) {
+                    coach.select(Scene.CORNER)
+                    coach.play(false)
+                }
             }
         } else {
             RouteButtons(coach)
         }
     }
+}
+
+@Composable
+private fun ChooseFloor(coach: Coach) {
+    val area = coach.room.area(coach.spec)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Label(String.format(Locale.US, "Floor area   %.0f × %.0f cm",
+            area.width * 100, area.depth * 100), 29, Mint, true)
+        Label("Drag the outline onto clear floor. Furniture is not detected.", 22, Muted)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        AreaSize.entries.forEach { preset ->
+            Key(preset.label, Modifier.weight(1f), preset == coach.room.size) { coach.editArea(preset) }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Key("−15°", Modifier.weight(1f)) { coach.turn(-15) }
+        Key("+15°", Modifier.weight(1f)) { coach.turn(15) }
+        Key("Reset", Modifier.weight(1f)) { coach.reset() }
+    }
+    Key("Place sofa", Modifier.fillMaxWidth(), true) { coach.placeSofa() }
 }
 
 @Composable
