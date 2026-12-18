@@ -10,8 +10,13 @@ class FitReportTest {
         val report = fitReport(PivotSpec())
         assertEquals(Obstacle.CORNER, report.flat.obstacle)
         assertNull(report.flat.minimumGap)
+        assertNull(report.flat.limitingFactor)
+        assertNull(report.flat.cornerGap)
         assertTrue(report.upright.fits)
-        assertEquals(2.0, report.minimumGap!!, 1e-9)
+        assertEquals(5.0, report.doorSideGap, 1e-9)
+        assertEquals(5.0, report.minimumGap!!, 1e-9)
+        assertEquals(ClearanceLimit.DOOR_WIDTH, report.upright.limitingFactor)
+        assertEquals(16.624279, report.upright.cornerGap!!, 1e-6)
         assertEquals(165.269119, report.maxFlatLength!!, 1e-6)
         val tooLong = planCorner(PivotSpec(length = report.maxFlatLength!!))
         assertFalse(tooLong.fits)
@@ -26,9 +31,54 @@ class FitReportTest {
         // Reserving m reduces each hall by m and increases the depth by m.
         val gap = (2 * sqrt(2.0) * 121 - 2 * 80 - 180) / (2 * sqrt(2.0) + 2)
         assertEquals(gap, report.minimumGap!!, 1e-8)
-        assertEquals(2.0, report.upright.minimumGap!!, 1e-9)
+        assertEquals(ClearanceLimit.CORNER, report.flat.limitingFactor)
+        assertEquals(5.0, report.upright.minimumGap!!, 1e-9)
         val observed = (0..500).minOf { clearanceCm(spec, report.flat.sample(it / 500.0).pose) }
         assertEquals(gap, observed, 1e-8)
+    }
+
+    @Test fun wideningTheHallsBeyondTheDoorStillImprovesTheTurn() {
+        for (width in listOf(130.0, 200.0)) {
+            val spec = PivotSpec(hall = width)
+            val report = fitReport(spec)
+            val corner = (width * sqrt(2.0) - spec.depth - spec.length / 2) / (sqrt(2.0) + 1)
+            assertEquals(corner, report.flat.cornerGap!!, 1e-8)
+            assertEquals(5.0, report.flat.minimumGap!!, 1e-8)
+            assertEquals(ClearanceLimit.DOOR_WIDTH, report.flat.limitingFactor)
+            val wider = fitReport(spec.copy(door = 110.0))
+            assertEquals(15.0, wider.doorSideGap, 1e-8)
+            assertEquals(corner, wider.flat.cornerGap!!, 1e-8)
+            assertEquals(minOf(corner, 15.0), wider.flat.minimumGap!!, 1e-8)
+        }
+    }
+
+    @Test fun guidedPosesAchieveBothReportedGapsEvenDuringAlignment() {
+        for (spec in listOf(PivotSpec(hall = 130.0), PivotSpec(hall = 200.0, door = 150.0),
+            PivotSpec(hall = 192.0, exitHall = 133.0, door = 141.0),
+            PivotSpec(hall = 126.0, exitHall = 158.0, door = 111.0))) {
+            val report = fitReport(spec)
+            for (route in listOf(report.flat, report.upright)) {
+                val frames = (0..600).map { route.sample(it / 600.0) }
+                val turn = frames.filter { it.phase == Phase.TURN }
+                assertTrue(turn.isNotEmpty())
+                for (frame in turn) {
+                    assertEquals(route.cornerGap!!, clearanceCm(spec, frame.pose), 1e-7)
+                }
+                assertEquals(route.minimumGap!!, frames.minOf { clearanceCm(spec, it.pose) }, 1e-7)
+            }
+        }
+    }
+
+    @Test fun signedSideGapIsAvailableEvenWhenThereIsNoRoute() {
+        for (place in Place.entries) {
+            val report = fitReport(PivotSpec(place = place, door = 74.0))
+            assertEquals(-3.0, report.doorSideGap, 0.0)
+            for (route in listOf(report.flat, report.upright)) {
+                assertNull(route.limitingFactor)
+                assertNull(route.minimumGap)
+                assertNull(route.cornerGap)
+            }
+        }
     }
 
     @Test fun equalWidthDoorAndNarrowerExitUseTheCorrectBoundaries() {
@@ -55,7 +105,9 @@ class FitReportTest {
             assertFalse(hand.moveTo(hand.pose.copy(tilt = 90.0)))
             assertTrue(hand.moveTo(hand.pose.copy(z = -100.0)))
             assertEquals(stop.z, hand.pose.z, .04)
-            assertEquals(1.0, fitReport(spec.copy(doorHeight = 181.0)).minimumGap!!, 1e-9)
+            val taller = fitReport(spec.copy(doorHeight = 181.0))
+            assertEquals(1.0, taller.minimumGap!!, 1e-9)
+            assertEquals(ClearanceLimit.DOOR_HEIGHT, taller.upright.limitingFactor)
         }
     }
 
@@ -72,6 +124,7 @@ class FitReportTest {
             assertTrue(hand.pose.tilt in 0.0..89.0)
             val barely = fitReport(spec.copy(ceilingHeight = peak + .073))
             assertEquals(.073, barely.minimumGap!!, 1e-9)
+            assertEquals(ClearanceLimit.CEILING, barely.upright.limitingFactor)
         }
     }
 
@@ -79,6 +132,13 @@ class FitReportTest {
         val spec = PivotSpec(place = Place.ELEVATOR, length = 148.0)
         val report = fitReport(spec)
         assertEquals(1.0, report.minimumGap!!, 1e-9)
+        assertEquals(ClearanceLimit.CABIN_DEPTH, report.flat.limitingFactor)
+        assertNull(report.flat.cornerGap)
+        val narrow = fitReport(spec.copy(cabinWidth = 81.0))
+        assertEquals(ClearanceLimit.CABIN_WIDTH, narrow.flat.limitingFactor)
+        val tall = fitReport(spec.copy(length = 228.0, doorHeight = 240.0))
+        assertEquals(ClearanceLimit.CABIN_HEIGHT, tall.upright.limitingFactor)
+        assertEquals(2.0, tall.upright.minimumGap!!, 1e-9)
         assertEquals(150.0, report.maxFlatLength!!, 0.0)
         for (place in Place.entries) {
             val lowDoor = fitReport(spec.copy(place = place, doorHeight = spec.height))

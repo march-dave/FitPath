@@ -49,9 +49,12 @@ internal class Coach(
     var floorPlan by mutableStateOf(RoomPlan(scene))
         private set
     private var heldView by mutableStateOf<WalkView?>(null)
+    private var dragView by mutableStateOf<DragView?>(null)
     val following get() = heldView == null
+    val recentering get() = dragView?.progress != null
+    private val viewTarget get() = dragView?.target(pose) ?: pose
     val view get() = previewPlan?.let { WalkView(it.center / 100, it.front / 100 + 3.25, -13.0) }
-        ?: survey?.view() ?: heldView ?: followView(floorPlan, pose)
+        ?: survey?.view() ?: heldView ?: followView(floorPlan, viewTarget)
 
     fun openHome() {
         playing = false
@@ -91,11 +94,37 @@ internal class Coach(
         lesson = Lesson.MOVE
     }
 
+    fun beginDrag() {
+        if (scene == Scene.SOFA || controlsLocked) return
+        playing = false
+        if (following) dragView = DragView(viewTarget)
+    }
+
     fun endDrag() {
+        releaseView()
         if (lesson == Lesson.MOVE && hypot(shiftX, shiftZ) >= .03f) {
             lesson = Lesson.ROTATE
             turnByDrag = true
         }
+    }
+
+    fun cancelDrag() = releaseView()
+
+    private fun releaseView() {
+        val drag = dragView ?: return
+        if (drag.progress != null) return
+        dragView = if (drag.start.x == pose.x && drag.start.z == pose.z) null
+            else drag.copy(progress = 0.0)
+    }
+
+    fun advanceView(seconds: Double) {
+        val drag = dragView ?: return
+        val progress = drag.progress ?: return
+        if (!seconds.isFinite() || seconds <= 0.0) return
+        val distance = hypot(pose.x - drag.start.x, pose.z - drag.start.z)
+        val duration = (distance / 250.0).coerceIn(.35, 1.8)
+        val next = progress + seconds / duration
+        dragView = if (next >= 1.0) null else drag.copy(progress = next)
     }
 
     fun finishTutorial(tryDoor: Boolean) {
@@ -109,7 +138,9 @@ internal class Coach(
     }
 
     fun follow(enabled: Boolean) {
-        heldView = if (enabled) null else followView(floorPlan, pose)
+        if (enabled == following) return
+        heldView = if (enabled) null else view
+        dragView = null
     }
     var dimension by mutableStateOf(Dimension.LENGTH)
     var turnByDrag by mutableStateOf(false)
@@ -206,6 +237,7 @@ internal class Coach(
         reportOpen = false
         returning = false
         heldView = null
+        dragView = null
         turnByDrag = false
         survey = null
         progress = 0.0

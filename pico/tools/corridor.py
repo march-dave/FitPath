@@ -505,11 +505,22 @@ def home_parts():
     part('left',(left,0,0),(l-left,H,1),True)
     wall('z',3.15,r,right_edge)
     part('right',(right_edge,0,0),(right_edge-r,H,1),True)
+    # Keep the same limewash texture on every adjacent piece. Without it
+    # the lintel panel renders lighter than the full-height wings.
     wall('z',3.05,r,END,-1)
-    part('rear',(r,0,0),(END-r,H,1))
-    for z,normal in [(3.15,1),(3.05,-1)]:
-        wall('z',z,l,r,normal,low=2.175)
-    part('above',(mid,2.175,0),(r-l,H-2.175,1))
+    part('rear',(r,0,0),(END-r,H,1),True)
+
+    # On the left, the rear panel's far end meets the header. Bake the
+    # same corner shading there and wrap U by a whole number of tiles.
+    wall('z',3.05,-hall,r,-1,low=2.175)
+    rear=mesh['Limewash'][0]
+    tiles=(END+hall)*.67
+    for i,row in enumerate(rear):
+        t=(r-row[0])/(r+hall)
+        u=row[-2]+t*(tiles-round(tiles))
+        rear[i]=(r-t*(r-l),*row[1:-2],u,row[-1])
+    wall('z',3.15,l,r,low=2.175)
+    part('above',(mid,2.175,0),(r-l,H-2.175,1),True)
 
     # Trim is always 75 mm wide. The inside edges of the timber, including
     # the underside of the lintel, define the exact clear opening.

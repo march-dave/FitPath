@@ -6,6 +6,17 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
+internal const val PANEL_WIDTH_METRES = .96f
+internal const val ROUTE_PANEL_X = -.207f
+internal const val ROUTE_PANEL_Z = -.713f
+internal const val ROUTE_PANEL_SCALE = .258f
+internal const val ROUTE_PANEL_YAW = 13f
+
+private val panelYaw = Math.toRadians(ROUTE_PANEL_YAW.toDouble())
+private val halfPanel = PANEL_WIDTH_METRES * ROUTE_PANEL_SCALE / 2.0
+private val leftX = ROUTE_PANEL_X - halfPanel * cos(panelYaw)
+private val leftZ = ROUTE_PANEL_Z + halfPanel * sin(panelYaw)
+
 /** Viewer position on the plan, in metres. The PICO floor and eye height stay fixed.
  * Only rotate the room about Y. The dimensions of every mesh remain unchanged. */
 internal data class WalkView(
@@ -29,9 +40,28 @@ private fun ease(t: Double): Double {
     return u * u * (3 - 2 * u)
 }
 
-/** Set the viewer back from the object, allowing space to its left for the controls.
- * Enter the narrow doorway on the centreline. At the elbow, expose the inner wall's
- * footprint so the far end of the sofa stays visible through the whole turn. */
+/** Freeze the point followed during a grip. On release, interpolate that point
+ * so the view still passes through the doorway and exposes the corner in order. */
+internal data class DragView(val start: PivotPose, val progress: Double? = null) {
+    fun target(end: PivotPose): PivotPose {
+        val t = ease(progress ?: return start)
+        return start.copy(x = start.x + (end.x - start.x) * t, z = start.z + (end.z - start.z) * t)
+    }
+}
+
+/** Translate the viewer and the fixed panel together. Project its left edge
+ * using the current yaw and leave 2 cm beside the jamb. Ease into the offset
+ * before the panel (less than 80 cm from the eye) reaches the door. */
+private fun WalkView.clearJamb(plan: RoomPlan): WalkView {
+    val approach = ease((plan.front / 100 + 1.60 - z) / .80)
+    if (approach == 0.0) return this
+    val edge = x + toFloor(leftX, leftZ).first
+    val required = (plan.center - plan.width / 2) / 100 + .02
+    return if (edge >= required) this else copy(x = x + (required - edge) * approach)
+}
+
+/** At the elbow expose the inner wall's footprint so the far end of the
+ * sofa stays visible through the whole turn. */
 internal fun followView(plan: RoomPlan, pose: PivotPose): WalkView {
     val x = pose.x / 100
     val z = pose.z / 100
@@ -49,7 +79,8 @@ internal fun followView(plan: RoomPlan, pose: PivotPose): WalkView {
     }
     val targetX = x.coerceIn(center - .30, if (elevator) .30 else 3.30)
     val angle = Math.toDegrees(atan2(targetX - eyeX, eyeZ - z)) - 12.0
-    return WalkView(eyeX, eyeZ, angle, opening)
+    val view = WalkView(eyeX, eyeZ, angle, opening)
+    return if (elevator) view else view.clearJamb(plan)
 }
 
 /** Stand opposite the selected pair of jambs/walls, with both pins in view. */
@@ -60,7 +91,11 @@ internal fun Survey.view(): WalkView {
         return if (spanIndex == 1) WalkView(0.0, .22, 0.0)
         else WalkView(-.74, -.75, 90.0)
     }
+    // The angled panel reaches 46.3 cm to the left of the sightline.
+    // Leave 50 cm on that side without changing the measured points.
+    val width = if (spanIndex == 1) plan.entry else plan.exit
+    val offset = maxOf(0.0, .50 - width / 200)
     // Wider custom spans have low pins underneath the controls.
-    return if (spanIndex == 1) WalkView(mid, 2.96, if (plan.entry > 128) 0.0 else -12.0)
-    else WalkView(mid, -plan.exit / 200, if (plan.exit > 128) 90.0 else 78.0)
+    return if (spanIndex == 1) WalkView(mid + offset, 2.96, if (width > 128) 0.0 else -12.0)
+    else WalkView(mid, -plan.exit / 200 + offset, if (width > 128) 90.0 else 78.0)
 }

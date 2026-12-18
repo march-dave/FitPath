@@ -11,7 +11,9 @@ import kotlin.math.sin
 
 private const val DOOR_FRONT = 315.0
 private const val DOOR_BACK = 305.0
-private const val CLEARANCE = 2.0
+// Leave a small margin when demonstrating a blocked turn or suggesting a
+// shorter size. A successful route uses the full available turning space.
+private const val DEMO_MARGIN = 2.0
 private const val CONTACT = 1e-9
 
 private data class CornerLeg(val phase: Phase, val travel: Double, val pose: (Double) -> PivotPose)
@@ -84,7 +86,8 @@ fun planCorner(spec: PivotSpec): PivotRoute {
     val height = if (spec.upright) spec.length else spec.height
     val mid = -h / 2
     val diagonal = hypot(spec.length, spec.height)
-    val startZ = DOOR_FRONT + diagonal / 2 + 20.0
+    // Keep the full lift sweep clear of the jamb even at a very wide door.
+    val startZ = DOOR_FRONT + diagonal / 2 + maxOf(20.0, spec.doorSideGap)
     val tilt = if (spec.upright) 90.0 else 0.0
     val blockedWidth = d >= minOf(h, spec.door) - CONTACT
     val exitBlocked = d >= exit - CONTACT
@@ -97,15 +100,16 @@ fun planCorner(spec: PivotSpec): PivotRoute {
     fun limitWithGap(m: Double) = Bend(h - m, exit - m, d + m).limit()
     val legs = mutableListOf<CornerLeg>()
 
-    fun finish(hit: Obstacle? = null, minimumGap: Double? = null): PivotRoute {
+    fun finish(hit: Obstacle? = null, cornerGap: Double? = null): PivotRoute {
         val shorter = if (hit != null && flatLimit != null && spec.length >= flatLimit - CONTACT) {
-            val gap = minOf(CLEARANCE, (minOf(h, exit) - d) / 2)
+            val gap = minOf(DEMO_MARGIN, (minOf(h, exit) - d) / 2)
             val safe = floor(limitWithGap(gap) / 10) * 10
             val candidate = if (safe >= 120) safe else floor((flatLimit - CONTACT) / 10) * 10
             candidate.takeIf { it >= 120 && it < spec.length }
         } else null
         val total = legs.sumOf { it.travel }
-        return PivotRoute(hit, flatLimit, shorter, minimumGap) { t ->
+        val gap = cornerGap?.let { spec.entryClearance().limitedBy(it, ClearanceLimit.CORNER) }
+        return PivotRoute(hit, flatLimit, shorter, gap?.cm, gap?.factor, cornerGap) { t ->
             var remaining = t.coerceIn(0.0, 1.0) * total
             var i = 0
             while (i < legs.lastIndex && remaining > legs[i].travel) {
@@ -140,26 +144,30 @@ fun planCorner(spec: PivotSpec): PivotRoute {
         blockedWidth || height >= spec.doorHeight - CONTACT -> Obstacle.DOOR
         else -> null
     }
-    // Keep the centerline until the trailing edge has passed the whole jamb.
-    val entryZ = if (entryHit != null) DOOR_FRONT + l / 2 else DOOR_BACK - 15 - l / 2
+    val blockedTurn = turnLimit == null || l >= turnLimit - CONTACT
+    // The centred poses before and after rotation bound the possible margin.
+    // Increase it until the inside corner would leave less room than the
+    // outside walls. This optimizes the bend independently of a narrow door.
+    val side = ((if (exitBlocked) h else minOf(h, exit)) - d) / 2
+    val margin = if (entryHit != null || blockedTurn) minOf(DEMO_MARGIN, side)
+    else if (l <= limitWithGap(side)) side
+    else {
+        var lo = 0.0
+        var hi = side
+        repeat(48) {
+            val m = (lo + hi) / 2
+            if (l < limitWithGap(m)) lo = m else hi = m
+        }
+        lo
+    }
+    // Do not start moving sideways until the rear of the sofa clears the
+    // jamb by the chosen margin. The subsequent alignment only moves away.
+    val entryZ = if (entryHit != null) DOOR_FRONT + l / 2 else DOOR_BACK - maxOf(15.0, margin) - l / 2
     legs += CornerLeg(Phase.ENTER, startZ - entryZ) { u ->
         PivotPose(mid, startZ + (entryZ - startZ) * u, tilt = tilt)
     }
     if (entryHit != null) return finish(entryHit)
 
-    val blockedTurn = turnLimit == null || l >= turnLimit - CONTACT
-    val side = minOf(CLEARANCE, (h - d) / 2)
-    var margin = if (exitBlocked) side else minOf(side, (exit - d) / 2)
-    if (!blockedTurn && l > limitWithGap(margin)) {
-        // Reduce the target margin only for a tight but feasible turn.
-        var lo = 0.0
-        var hi = margin
-        repeat(40) {
-            val m = (lo + hi) / 2
-            if (l < limitWithGap(m)) lo = m else hi = m
-        }
-        margin = lo
-    }
     val edgeX = -h + margin
     val edgeZ = -exit + margin
     fun turning(a: Double): PivotPose {
@@ -185,8 +193,7 @@ fun planCorner(spec: PivotSpec): PivotRoute {
         PivotPose(end.x + (endX - end.x) * u, end.z + (endZ - end.z) * u, 90.0, tilt)
     }
     // The route reaches the outer-wall margin throughout TURN. limitWithGap
-    // guarantees the inside corner leaves at least the same margin. Compare
-    // it with the doorway and lift gaps without sampling animation frames.
+    // guarantees the inside corner leaves at least the same margin.
     return if (exitBlocked) finish(Obstacle.HALL)
-    else finish(minimumGap = minOf(margin, spec.entryClearance()))
+    else finish(cornerGap = margin)
 }
