@@ -4,6 +4,8 @@
 
 FitPath is a native spatial app built for the PICO Space Program with Kotlin and the PICO Spatial SDK. A desktop simulator shares its route planning and collision calculations. All dimensions in the planner are in centimetres.
 
+FitPath's original code and assets are available under the [MIT License](LICENSE). The PICO Spatial SDK and other third-party components retain their own licenses.
+
 | Earlier PICO tabletop prototype | Life-size L-turn |
 | --- | --- |
 | ![The 180 cm sofa stops at the bend on the drafting table](docs/pico/tabletop.png) | ![The same corner at full scale with an amber contact marker](docs/pico/l-turn.png) |
