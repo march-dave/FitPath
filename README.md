@@ -1,12 +1,55 @@
-# FitPath Hands
+# FitPath
 
 **A sofa can fit through the door and still get stuck around the corner.** FitPath lets you try the move in 3D before you lift anything. Measure a floor plan, grab the sofa and try the turn. If it jams, stand the same sofa on end and check the clearance again.
 
-![FitPath simulating two hands turning an upright sofa at a hallway corner with 2 cm of clearance](docs/hands-turn.png)
+FitPath runs as a native PICO spatial app and a Kotlin/JVM desktop simulator. Both use the same Kotlin route, clearance and collision code. All dimensions in the planner are in centimetres.
 
-This is a Kotlin/JVM desktop prototype for a future PICO spatial app. It uses Swing and a local 3D renderer. You can try the simulated hands shown above without a camera, headset or PICO SDK. This version builds a desktop app only.
+| Earlier PICO tabletop prototype | Life-size L-turn |
+| --- | --- |
+| ![The 180 cm sofa stops at the bend on the drafting table](docs/pico/tabletop.png) | ![The same corner at full scale with an amber contact marker](docs/pico/l-turn.png) |
 
-## Run
+## Run on PICO
+
+Open the repository root in Android Studio and sync Gradle. The `pico` module uses Android SDK 36, arm64 and PICO Spatial SDK 6.3.4. The tested target is PICO Emulator 6.3.1. With a running emulator, use its serial from `adb devices` in the two commands below.
+
+```sh
+./gradlew :pico:assembleDebug :pico:testDebugUnitTest
+adb -s emulator-5554 install -r pico/build/outputs/apk/debug/pico-debug.apk
+adb -s emulator-5554 shell am start -n com.marchdave.fitpath/.LaunchActivity
+```
+
+1. In **Sofa**, select **Length**, **Depth** or **Height** and use **+** or **−** to resize the sofa. **Studio** places it on a rug. **Room** lets you check a clear area on the stage floor before placing it.
+2. Choose **L-turn** to start beside the sofa in a full-size foyer. Press **Play flat** to watch a 180 × 80 × 85 cm sofa travel through a 90 cm door. It clears the opening by 5 cm on each side but stops at the bend between the two 115 cm halls. **Test the L-turn** from Sofa starts the same demonstration.
+3. As you approach the turn, the inner wall becomes transparent. Its outline stays visible and collision checks remain active. The corner turns amber on contact. **Stand on end** backs the sofa out, lifts it and takes it through the turn. The floor plan in the panel shows the current footprint and the route.
+4. Choose **Move** to drag the sofa across the floor. In the emulator, drag up to push it away and down to pull it closer. Choose **Rotate** and drag horizontally to turn it, or tap **−15°** or **+15°**. **Lift** and **Lower** change the carry angle. Dragging takes over from playback. **Reset** restores the starting pose.
+5. **Follow** moves the viewpoint with the sofa. Choose **Hold view** to stay in one place while moving it. Select **Follow** again to catch up.
+6. Open **Measure → Loft → Entry** and tap the two pins in either order to measure 140 cm. **Apply plan** loads that virtual room, including its 128 cm exit hall. The same sofa can now turn flat. **Cancel** preserves the prior scene and pose.
+7. Choose **Elevator** to compare flat and upright entry into a 155 × 150 cm cabin. Select **Measure** to inspect the door, width and depth.
+
+### Place the sofa in Room
+
+| Check the floor area | Place the sofa |
+| --- | --- |
+| ![The outline shows a 220 by 140 cm area and four foot positions](docs/pico/room-area.png) | ![A 170 cm sofa stands on the confirmed patch of floor](docs/pico/room-placed.png) |
+
+1. In PICO Emulator, choose **Environment Preview → Livingroom Day** for an example with open floor. The default bedroom has a bed in front of you.
+2. Select **Sofa → Room**. The mint rectangle is the area you are checking. The dashed white line shows the sofa footprint and the four dots mark its feet. Drag the centre handle to empty floor and turn the area with the 15° buttons. **Compact** leaves 5 cm on each side. **Standard** allows some translation and turning. **Full turn** allows the centred sofa to rotate a full circle.
+3. Check the whole rectangle for obstacles before pressing **Place sofa**. The app does not detect furniture. The distance shown is measured to your marked boundary. A misplaced rectangle can still overlap objects in the background.
+4. Move and rotate the sofa within the confirmed area. At the edge the outline returns. Use **Reset** to centre the sofa or **Edit area** to move the boundary. If resizing would move the sofa outside the area, check the new outline again. Recheck after changing the emulator background.
+
+The three routes use life-size virtual rooms. The markers measure known points on those models. FitPath does not scan a physical room. Hand tracking on a physical headset is unverified. The standalone **Doorway** guide, arbitrary plan edits and Mac webcam controls described below are desktop features.
+
+The original GLBs are in [pico/src/main/assets](pico/src/main/assets). To reproduce the assets, run the Python 3 scripts in [pico/tools](pico/tools) from the repository root.
+
+```sh
+for asset in sofa corridor elevator studio furnishings shadow; do python3 -B "pico/tools/$asset.py"; done
+```
+
+The [geometry module](geometry/build.gradle.kts) shares the pure Kotlin files with Android while keeping Swing and macOS code out of the APK.
+
+## Run on desktop
+
+![Desktop simulation showing the upright turn with two hand cursors and 2 cm of clearance](docs/hands-turn.png)
 
 Install JDK 17 for the Kotlin toolchain. The [Gradle daemon configuration](gradle/gradle-daemon-jvm.properties) selects JDK 25, which Gradle can download on first use. Open this project in Android Studio and select **FitPath 3D**, or use the wrapper from the project directory.
 
@@ -103,10 +146,10 @@ For automatic movement, measure the door and choose **Move through**. A blocked 
 
 Manual passage uses a fixed yaw. The guide can combine a retreat, lateral shift, rotation and straight pass. The virtual jambs are 90 cm apart in a 15 cm wall. A negative gap denotes overlap. Touching either edge counts as blocked. Positive clearance under 1 cm on either side is tight. Larger gaps are clear in the model only. The planner checks how far the front corner can reach during the rotation. It maximizes 90 sin(a) + 40 cos(a) over the actual angle interval, adds a 2 cm stand-off from the wall, and rounds the retreat up to whole centimeters. A partially completed clear pass can continue straight. The 2 cm value is a prototype setting. This model omits height, tilting, irregular shapes, trim, obstacles, and the available room before and after the door. It cannot guarantee real-world clearance.
 
-## Verification and future PICO integration
+## Verification and shared geometry
 
 ```sh
-./gradlew test
+./gradlew :test :pico:testDebugUnitTest :pico:assembleDebug :pico:lintDebug
 ./gradlew run
 ```
 
@@ -121,10 +164,16 @@ The original console demo remains available under `run`. Tests exercise distance
 - `PassageGuide.kt` computes the approach and turn. `GuidedRoute.kt` provides the same motion for playback, practice and timeline scrubbing.
 - `desktop/` contains the 3D meshes, camera, depth and shadow passes, English UI and input handling. These desktop classes depend on Java AWT and Swing.
 
-FitPath is developed separately from ARMeasureToolbox, the Android app that inspired its two-point measurement workflow. The next PICO milestone is to supply two scene points from the spatial runtime, convert units to centimetres, call the shared geometry functions, and implement native spatial rendering and input.
+FitPath adapts the two-point measurement workflow from ARMeasureToolbox. Its [PICO scene](pico/src/main/kotlin/com/marchdave/fitpath/FitPathApp.kt) attaches the two markers to the selected model. [RoomPlan](pico/src/main/kotlin/com/marchdave/fitpath/RoomPlan.kt) calculates their distance with the shared geometry code and supplies the plan dimensions to the route solver.
 
-## How the hand controls were built
+## Development and AI-assisted testing
 
 The first Git snapshot captures the working desktop prototype. During development, three OpenAI Codex agents worked in parallel on [camera input](packaging/macos/HandVision.mm), [collision checks](src/main/kotlin/fitpath/FreeMove.kt) and [pinch detection](src/main/kotlin/fitpath/desktop/GripTracker.kt). The development session listed `gpt-6.3-astra` for these agents.
 
 After integration, a [round-trip test](src/test/kotlin/fitpath/desktop/HandMoveTest.kt) used simulated pinches to move the sofa through the corner and back. It caught a tiny residual tilt at the starting position. [The movement code](src/main/kotlin/fitpath/desktop/HandMove.kt) now uses the exact target pose on the last step. The original equality check stayed in place. All 100 desktop tests passed in a fresh build of the first snapshot.
+
+For the PICO port, Codex agents worked in parallel on the sofa mesh, the three floor models and the native input APIs. The shared solver drove the 3D scene. Checks in the emulator revealed a clipped preview and an occluded measurement marker. Those checks informed the final stage placement. [CoachTest](pico/src/test/kotlin/com/marchdave/fitpath/CoachTest.kt) covers switching carry orientation, manual input, pause and replay, measurement confirmation and the fit results in each room.
+
+After the first tabletop prototype, the walkthrough moved the room and sofa onto the same full-scale floor. The PICO emulator was used to check drag rotation, the cutaway at the bend, marker visibility and the switch between fixed and following views. [WalkViewTest](pico/src/test/kotlin/com/marchdave/fitpath/WalkViewTest.kt) checks that camera movement preserves distances, that the inside corner still blocks the sofa and that holding the view survives a change of carry angle.
+
+In the emulator bedroom, the first Room preview placed the sofa over the bed. A diagnostic build reported zero plane and mesh anchors in that scene. Room now asks the user to mark clear floor before placing the sofa. [RoomPlacementTest](pico/src/test/kotlin/com/marchdave/fitpath/RoomPlacementTest.kt) checks the four corners while dragging, the intermediate angles of a half turn and the need to confirm a larger area after resizing.
