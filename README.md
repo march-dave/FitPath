@@ -18,13 +18,27 @@ adb -s emulator-5554 install -r pico/build/outputs/apk/debug/pico-debug.apk
 adb -s emulator-5554 shell am start -n com.marchdave.fitpath/.LaunchActivity
 ```
 
+On the first launch, **Quick Start** asks you to drag the sofa, release it, then drag sideways to turn it. Try the door or choose **Skip tutorial**. Replay it from **Sofa → Studio → Tutorial**. The speaker button toggles cues for movement, a nearby obstacle, impact, a completed measurement and delivery. FitPath remembers the sound setting, tutorial completion and last applied home on the device.
+
 1. In **Sofa**, select **Length**, **Depth** or **Height** and use **+** or **−** to resize the sofa. **Studio** places it on a rug. **Room** lets you check a clear area on the stage floor before placing it.
-2. Choose **L-turn** to start beside the sofa in a full-size foyer. Press **Play flat** to watch a 180 × 80 × 85 cm sofa travel through a 90 cm door. It clears the opening by 5 cm on each side but stops at the bend between the two 115 cm halls. **Test the L-turn** from Sofa starts the same demonstration.
-3. As you approach the turn, the inner wall becomes transparent. Its outline stays visible and collision checks remain active. The corner turns amber on contact. **Stand on end** backs the sofa out, lifts it and takes it through the turn. The floor plan in the panel shows the current footprint and the route.
-4. Choose **Move** to drag the sofa across the floor. In the emulator, drag up to push it away and down to pull it closer. Choose **Rotate** and drag horizontally to turn it, or tap **−15°** or **+15°**. **Lift** and **Lower** change the carry angle. Dragging takes over from playback. **Reset** restores the starting pose.
+2. Choose **L-turn** and press **Try moving flat**. The 180 × 80 × 85 cm sofa clears a 90 cm door with 5 cm on each side but stops at the bend between two 115 cm halls. **Test the L-turn** from Sofa starts the same demonstration.
+3. As you approach the turn, the inside wall opens to show the sofa. Its outline stays visible and collision checks remain active. The corner turns amber on contact. When the flat route stops and an upright route fits, **Stand on end** backs the sofa out, lifts it and guides it around the corner.
+4. Choose **Move** to drag the sofa across the floor. In the emulator, drag up to push it away and down to pull it closer. Choose **Rotate** and drag horizontally to turn it, or tap **−15°** or **+15°**. **Lift** and **Lower** change the carry angle. Dragging takes over from playback. **Reset** restores the flat starting pose.
 5. **Follow** moves the viewpoint with the sofa. Choose **Hold view** to stay in one place while moving it. Select **Follow** again to catch up.
 6. Open **Measure → Loft → Entry** and tap the two pins in either order to measure 140 cm. **Apply plan** loads that virtual room, including its 128 cm exit hall. The same sofa can now turn flat. **Cancel** preserves the prior scene and pose.
 7. Choose **Elevator** to compare flat and upright entry into a 155 × 150 cm cabin. Select **Measure** to inspect the door, width and depth.
+
+### Check your own doorway and bend
+
+| Edit the room in centimetres | Compare the two carries |
+| --- | --- |
+| ![Custom door and independent entry and exit widths](docs/pico/my-home.png) | ![Fit Report compares flat and upright clearance](docs/pico/fit-report.png) |
+
+Open **My Home**. Tap a number to use the keypad or adjust it by 1 cm with **+** and **−**. The doorway, two halls and ceiling change in the 3D preview. The model centres the opening in the entry hall and reserves 10 cm of wall above the door. **Apply plan** saves the dimensions and restarts the move. **Cancel** keeps the previous plan.
+
+Try the default sofa and door with both halls set to 120 cm. The flat carry stops at the corner. Change both widths to 121 cm and the calculated flat route has only 0.46 cm to spare. **Fit Report** compares the smallest gap on each guided route, including the highest point of a lift. It also shows an approximate flat length limit when one exists. Touching a surface counts as blocked. A gap under 2 cm prompts a recheck.
+
+Use these results to plan a trial. The model uses a rigid box and straight walls. Measure the clear opening after allowing for trim, hardware, packing and other obstacles. Manual movement stops just before contact and can stop sooner than a calculated route with a fraction of a millimetre to spare.
 
 ### Place the sofa in Room
 
@@ -37,12 +51,12 @@ adb -s emulator-5554 shell am start -n com.marchdave.fitpath/.LaunchActivity
 3. Check the whole rectangle for obstacles before pressing **Place sofa**. The app does not detect furniture. The distance shown is measured to your marked boundary. A misplaced rectangle can still overlap objects in the background.
 4. Move and rotate the sofa within the confirmed area. At the edge the outline returns. Use **Reset** to centre the sofa or **Edit area** to move the boundary. If resizing would move the sofa outside the area, check the new outline again. Recheck after changing the emulator background.
 
-The three routes use life-size virtual rooms. The markers measure known points on those models. FitPath does not scan a physical room. Hand tracking on a physical headset is unverified. The standalone **Doorway** guide, arbitrary plan edits and Mac webcam controls described below are desktop features.
+The presets and **My Home** use life-size virtual rooms. The markers measure known points on those models. FitPath does not scan a physical room. Hand tracking on a physical headset is unverified. The standalone **Doorway** guide and Mac webcam controls described below are desktop features.
 
-The original GLBs are in [pico/src/main/assets](pico/src/main/assets). To reproduce the assets, run the Python 3 scripts in [pico/tools](pico/tools) from the repository root.
+The original [3D models](pico/src/main/assets) and [sound effects](pico/src/main/res/raw) can be regenerated using Python 3 from the repository root.
 
 ```sh
-for asset in sofa corridor elevator studio furnishings shadow; do python3 -B "pico/tools/$asset.py"; done
+for asset in sofa corridor elevator studio furnishings shadow sounds; do python3 -B "pico/tools/$asset.py"; done
 ```
 
 The [geometry module](geometry/build.gradle.kts) shares the pure Kotlin files with Android while keeping Swing and macOS code out of the APK.
@@ -177,3 +191,5 @@ For the PICO port, Codex agents worked in parallel on the sofa mesh, the three f
 After the first tabletop prototype, the walkthrough moved the room and sofa onto the same full-scale floor. The PICO emulator was used to check drag rotation, the cutaway at the bend, marker visibility and the switch between fixed and following views. [WalkViewTest](pico/src/test/kotlin/com/marchdave/fitpath/WalkViewTest.kt) checks that camera movement preserves distances, that the inside corner still blocks the sofa and that holding the view survives a change of carry angle.
 
 In the emulator bedroom, the first Room preview placed the sofa over the bed. A diagnostic build reported zero plane and mesh anchors in that scene. Room now asks the user to mark clear floor before placing the sofa. [RoomPlacementTest](pico/src/test/kotlin/com/marchdave/fitpath/RoomPlacementTest.kt) checks the four corners while dragging, the intermediate angles of a half turn and the need to confirm a larger area after resizing.
+
+For **My Home**, Codex agents worked in parallel on clearance calculations, adjustable room meshes, synthesized cues and interaction tests. The first integrated APK passed its unit tests but showed an empty scene in PICO Emulator 6.3.1. Attaching the main stage before loading the adjustable room restored the scene. [FitReportTest](src/test/kotlin/fitpath/FitReportTest.kt) checks the height reached while lifting and the 120 to 121 cm change at the bend. [HomeJourneyTest](pico/src/test/kotlin/com/marchdave/fitpath/HomeJourneyTest.kt) covers the tutorial, plan edits, saved settings, route suggestions and replay.
