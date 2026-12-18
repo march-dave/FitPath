@@ -23,7 +23,10 @@ import com.pico.spatial.core.math.Vector3
 import fitpath.PivotPose
 import fitpath.PivotRoute
 import fitpath.Point3
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
@@ -32,11 +35,14 @@ import kotlin.math.sqrt
 private const val TAG = "FitPathAudio"
 
 internal enum class Cue(val clip: Int, val gain: Float, val cooldownMs: Long) {
-    SLIDE(R.raw.fit_slide, .22f, 370),
-    NEAR(R.raw.fit_near, .35f, 1250),
-    BUMP(R.raw.fit_bump, .68f, 550),
+    SLIDE(R.raw.fit_slide, .56f, 0),
+    RUG(R.raw.fit_rug, .38f, 0),
+    NEAR(R.raw.fit_near, .19f, 1250),
+    BUMP(R.raw.fit_bump, .96f, 400),
     MEASURE(R.raw.fit_measure, .42f, 370),
-    DELIVERED(R.raw.fit_delivered, .50f, 1000)
+    DELIVERED(R.raw.fit_delivered, .50f, 1000);
+
+    val sliding get() = this == SLIDE || this == RUG
 }
 
 internal data class StereoGains(val left: Float, val right: Float)
@@ -45,7 +51,7 @@ internal data class StereoGains(val left: Float, val right: Float)
 private fun Point3.atDistance(gain: Float) =
     (gain / (1 + .14 * maxOf(0.0, hypot(x, z) - 1.5))).toFloat()
 
-// Equal-power stereo pan in the horizontal stage plane, sampled at cue onset.
+// Equal-power stereo pan in the horizontal stage plane.
 // Keep some sound in both ears and soften direction changes close to the origin.
 internal fun Point3.stereo(gain: Float): StereoGains {
     val metres = hypot(x, z)
@@ -60,7 +66,7 @@ internal fun Coach.soundSource(cue: Cue): Point3 {
         return view.toStage((span.start.x + span.end.x) / 200, span.start.y / 100,
             (span.start.z + span.end.z) / 200)
     }
-    val height = if (cue == Cue.SLIDE) .08 else sofaY.toDouble()
+    val height = if (cue.sliding) .08 else sofaY.toDouble()
     if (inRoom) {
         val offset = WalkView(0.0, 0.0, room.heading.toDouble())
             .toStage(room.leftRight, 0.0, room.frontBack)
@@ -76,7 +82,7 @@ internal fun Coach.soundSource(cue: Cue): Point3 {
     }
     val angle = Math.toRadians(p.tilt)
     val middle = (spec.length * sin(angle) + spec.height * cos(angle)) / 200
-    return view.toStage(p.x / 100, if (cue == Cue.SLIDE) .08 else middle, p.z / 100)
+    return view.toStage(p.x / 100, if (cue.sliding) .08 else middle, p.z / 100)
 }
 
 // SDK availability can differ between emulator and headset. Keep an already
@@ -93,12 +99,13 @@ private inline fun trySpatial(block: () -> Unit): Boolean {
     return false
 }
 
-// One independently positioned source per cue. A slide can fade out at the
-// sofa's feet while a simultaneous knock comes from the point of contact.
+// One independently positioned source per cue, so the clearance chime
+// doesn't interrupt the friction at the feet.
 private class ObjectVoice {
     private val speaker = Entity()
     private var clip: AudioResource? = null
     private var player: AudioPlayerController? = null
+    private var lastRate = 1f
 
     fun prepare(context: Context, stage: Entity, cue: Cue) {
         val uri = "android.resource://${context.packageName}/${cue.clip}".toUri()
@@ -112,12 +119,22 @@ private class ObjectVoice {
         check(player?.valid == true)
     }
 
-    fun play(point: Point3, gain: Float) {
+    fun play(point: Point3, gain: Float, rate: Float, loop: Boolean, start: Boolean) {
         checkNotNull(speaker.components[TransformComponent::class.java])
             .setPosition(Vector3(point.x.toFloat(), point.y.toFloat(), point.z.toFloat()))
         val track = checkNotNull(player)
-        check(track.valid && track.setVolume(point.atDistance(gain)) && track.play())
+        check(track.valid)
+        if (loop && start) check(track.setLoop(true))
+        // Ignore tiny rate fluctuations between consecutive pointer events.
+        if (abs(rate - lastRate) > .025f) {
+            check(track.setPlaybackSpeed(rate))
+            lastRate = rate
+        }
+        check(track.setVolume(point.atDistance(gain)))
+        if (start) check(track.play())
     }
+
+    fun stop() = trySpatial { check(player?.stop() == true) }
 
     fun release() {
         trySpatial { player?.close() }
@@ -126,8 +143,26 @@ private class ObjectVoice {
     }
 }
 
-// Short, tapered slide samples fade naturally when motion stops. Nothing loops
-// if the user releases a grip, pauses a route or switches to another room.
+// Track speed in cm/s. Smooth uneven pointer delivery so that a missed frame
+// doesn't produce a sudden change of pitch.
+internal class SlideMotion {
+    private var previousMs: Long? = null
+    private var speed = 0.0
+    val intensity get() = sqrt((speed / 150).coerceIn(0.0, 1.0)).toFloat()
+    val rate get() = .78f + .42f * intensity
+    val gain get() = .36f + .64f * intensity
+
+    // Bridge brief pauses at turns, but never extend the sound for jitter.
+    fun remainingMs(now: Long) = previousMs?.let { (it + 75 - now).coerceAtLeast(0) } ?: 0L
+
+    fun move(cm: Double, now: Long) {
+        val dt = previousMs?.let { (now - it).coerceIn(8, 100) } ?: 32L
+        val target = (cm * 1000 / dt).coerceIn(0.0, 180.0)
+        speed += (target - speed) * dt / (45 + dt)
+        previousMs = now
+    }
+}
+
 private class CuePlayer(context: Context, stage: Entity) {
     private val pool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
@@ -137,6 +172,9 @@ private class CuePlayer(context: Context, stage: Entity) {
     private val nextTime = LongArray(Cue.entries.size)
     private val samples: Map<Cue, Int>
     private val voices = mutableMapOf<Cue, ObjectVoice>()
+    private var slide: Cue? = null
+    private var slideStream = 0
+    private var motion = SlideMotion()
 
     init {
         pool.setOnLoadCompleteListener { _, id, status -> if (status == 0) ready.add(id) }
@@ -151,21 +189,68 @@ private class CuePlayer(context: Context, stage: Entity) {
         if (prepared) Log.i(TAG, "PICO object audio ready") else releaseVoices()
     }
 
-    fun play(cue: Cue, coach: Coach) {
-        val now = SystemClock.elapsedRealtime()
-        if (now < nextTime[cue.ordinal]) return
+    private fun play(cue: Cue, coach: Coach, level: Float = 1f, rate: Float = 1f) {
         val point = coach.soundSource(cue)
-        val gain = if (coach.demonstrating) cue.gain * .45f else cue.gain
+        val gain = cue.gain * level * (if (coach.demonstrating) .45f else 1f)
         val voice = voices[cue]
-        if (voice == null || !trySpatial { voice.play(point, gain) }) {
-            if (voice != null) releaseVoices()
+        if (voice == null || !trySpatial { voice.play(point, gain, rate, cue.sliding, slide != cue) }) {
+            voices.remove(cue)?.release()
             val sample = samples.getValue(cue)
             if (sample !in ready) return
-            val priority = if (cue == Cue.SLIDE) 1 else 2
             val levels = point.stereo(gain)
-            if (pool.play(sample, levels.left, levels.right, priority, 0, 1f) == 0) return
+            if (!cue.sliding) {
+                pool.play(sample, levels.left, levels.right, 2, 0, rate)
+            } else if (slideStream == 0) {
+                slideStream = pool.play(sample, levels.left, levels.right, 1, -1, rate)
+                if (slideStream == 0) return
+            } else {
+                pool.setVolume(slideStream, levels.left, levels.right)
+                pool.setRate(slideStream, rate)
+            }
         }
-        nextTime[cue.ordinal] = now + cue.cooldownMs
+        if (cue.sliding) slide = cue
+    }
+
+    private fun stopSlide() {
+        slide?.let { cue ->
+            if (voices[cue]?.stop() == false) voices.remove(cue)?.release()
+        }
+        if (slideStream != 0) pool.stop(slideStream)
+        slideStream = 0
+        slide = null
+        motion = SlideMotion()
+    }
+
+    suspend fun update(coach: Coach, old: SoundFrame, current: SoundFrame) {
+        val now = SystemClock.elapsedRealtime()
+        val travel = current.travelFrom(old)
+        val cue = current.changeFrom(old, travel)
+        val impact = motion.intensity
+        // A proximity chime can sound over the ongoing friction.
+        if (cue?.sliding == true || (cue == Cue.NEAR && travel > MIN_TRAVEL_CM)) {
+            val surface = current.surface
+            if (slide != null && slide != surface) stopSlide()
+            motion.move(travel, now)
+            play(surface, coach, motion.gain, motion.rate)
+        } else if (cue != null || current.contact || current.idle || current.pose == null ||
+            old.route !== current.route || old.room != current.room || motion.remainingMs(now) == 0L) {
+            stopSlide()
+        }
+        if (cue != null && !cue.sliding && now >= nextTime[cue.ordinal]) {
+            if (cue == Cue.BUMP) play(cue, coach, .78f + .22f * impact, .94f + .10f * impact)
+            else play(cue, coach)
+            nextTime[cue.ordinal] = now + cue.cooldownMs
+        }
+
+        // collectLatest cancels this tail when the next movement arrives.
+        // No further events are needed to silence a held or released sofa.
+        val active = slide ?: return
+        delay(motion.remainingMs(now))
+        for (step in 3 downTo 1) {
+            play(active, coach, motion.gain * step * .2f, motion.rate)
+            delay(16)
+        }
+        stopSlide()
     }
 
     private fun releaseVoices() {
@@ -174,6 +259,7 @@ private class CuePlayer(context: Context, stage: Entity) {
     }
 
     fun release() {
+        stopSlide()
         releaseVoices()
         pool.setOnLoadCompleteListener(null)
         pool.release()
@@ -190,8 +276,18 @@ internal data class SoundFrame(
     val returning: Boolean = false,
     val idle: Boolean = false,
     val room: Boolean = false,
-    val demonstrating: Boolean = false
-)
+    val demonstrating: Boolean = false,
+    val surface: Cue = Cue.SLIDE
+) {
+    fun travelFrom(old: SoundFrame): Double {
+        val a = old.pose ?: return 0.0
+        val b = pose ?: return 0.0
+        // Approximate the arc of a loaded foot 55 cm from the pivot. Tilting
+        // alone doesn't drag the sofa, and crossing 360 degrees is continuous.
+        val yaw = Math.IEEEremainder(b.turn - a.turn, 360.0)
+        return hypot(b.x - a.x, b.z - a.z) + 55 * abs(Math.toRadians(yaw))
+    }
+}
 
 internal fun Coach.soundFrame(): SoundFrame {
     survey?.let { return SoundFrame(route, measured = it.measured) }
@@ -202,7 +298,7 @@ internal fun Coach.soundFrame(): SoundFrame {
         return SoundFrame(route, position, gapCm, contact = gapCm < .5, room = true)
     }
     if (scene == Scene.SOFA) {
-        return SoundFrame(route, PivotPose(shiftX * 100.0, shiftZ * 100.0, yaw.toDouble()))
+        return SoundFrame(route, PivotPose(shiftX * 100.0, shiftZ * 100.0, yaw.toDouble()), surface = Cue.RUG)
     }
     val gapCm = gap
     // A very tight but successful guided route must never play a collision.
@@ -212,16 +308,18 @@ internal fun Coach.soundFrame(): SoundFrame {
         demonstrating = demonstrating)
 }
 
-internal fun SoundFrame.changeFrom(old: SoundFrame): Cue? = when {
+private const val MIN_TRAVEL_CM = .01
+
+internal fun SoundFrame.changeFrom(old: SoundFrame, travel: Double = travelFrom(old)): Cue? = when {
     measured && !old.measured -> Cue.MEASURE
     idle || route !== old.route || room != old.room || pose == null || old.pose == null -> null
     // The preview plays quiet slides until the solid sofa lands.
-    demonstrating -> if (pose != old.pose) Cue.SLIDE else null
+    demonstrating -> if (travel > MIN_TRAVEL_CM) surface else null
     delivered && !old.delivered -> Cue.DELIVERED
     old.demonstrating -> null
     !returning && contact && !old.contact -> Cue.BUMP
     !returning && !contact && old.gapCm > 6 && gapCm <= 6 -> Cue.NEAR
-    pose != old.pose && !contact -> Cue.SLIDE
+    !contact && travel > MIN_TRAVEL_CM -> surface
     else -> null
 }
 
@@ -235,9 +333,10 @@ internal fun FitSounds(coach: Coach, stage: Entity?) {
             val player = CuePlayer(context, stage)
             try {
                 var previous = coach.soundFrame()
-                snapshotFlow { coach.soundFrame() }.collect { current ->
-                    current.changeFrom(previous)?.let { player.play(it, coach) }
+                snapshotFlow { coach.soundFrame() }.collectLatest { current ->
+                    val old = previous
                     previous = current
+                    player.update(coach, old, current)
                 }
             } finally {
                 player.release()

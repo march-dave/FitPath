@@ -1,10 +1,61 @@
 package com.marchdave.fitpath
 
+import fitpath.PivotPose
 import fitpath.Point3
 import org.junit.Assert.*
 import org.junit.Test
 
 class FitSoundsTest {
+    @Test fun rugAndHardFloorUseDifferentFrictionWithNoSoundOnSceneChange() = with(Coach()) {
+        val studioStart = soundFrame()
+        drag(.2f, 0f, 0f)
+        val moved = soundFrame()
+        assertEquals(Cue.RUG, moved.changeFrom(studioStart))
+        assertEquals(.08, soundSource(Cue.RUG).y, 1e-6)
+        select(Scene.CORNER)
+        val entry = soundFrame()
+        assertNull(entry.changeFrom(moved))
+        play(false)
+        advance(.5)
+        assertEquals(Cue.SLIDE, soundFrame().changeFrom(entry))
+    }
+
+    @Test fun frictionTracksFloorTravelAcrossAngleWrapButIgnoresLiftAndJitter() {
+        val pose = PivotPose(2.0, 3.0, 359.0)
+        val start = SoundFrame(Coach().route, pose)
+        val turn = start.copy(pose = pose.copy(turn = 1.0))
+        assertEquals(55 * Math.toRadians(2.0), turn.travelFrom(start), 1e-6)
+        assertEquals(Cue.SLIDE, turn.changeFrom(start))
+        assertNull(start.copy(pose = pose.copy(tilt = 90.0)).changeFrom(start))
+        assertNull(start.copy(pose = pose.copy(z = 3.001)).changeFrom(start))
+        assertEquals(5.0, start.copy(pose = pose.copy(x = 5.0, z = 7.0)).travelFrom(start), 1e-6)
+    }
+
+    @Test fun aPauseAtTheTurnKeepsFrictionBrieflyWithoutLeavingALoopRunning() {
+        val motion = SlideMotion()
+        assertEquals(0L, motion.remainingMs(100L))
+        motion.move(1.0, 150L)
+        assertTrue(motion.remainingMs(190L) > 0L)
+        assertEquals(0L, motion.remainingMs(230L))
+    }
+
+    @Test fun fastDragsAreLouderAndHigherButRateAndGainStayBounded() {
+        val gentle = SlideMotion()
+        val fast = SlideMotion()
+        repeat(30) {
+            gentle.move(.2, it * 20L)
+            fast.move(2.5, it * 20L)
+        }
+        assertTrue(fast.gain > gentle.gain)
+        assertTrue(fast.rate > gentle.rate)
+        val before = gentle.rate
+        gentle.move(50.0, 580L)
+        assertTrue(gentle.rate - before < .15f)
+        repeat(30) { fast.move(1e6, 600L) }
+        assertTrue(fast.gain in 0f..1f)
+        assertTrue(fast.rate in .5f..1.21f)
+    }
+
     @Test fun fallbackPanMirrorsTheSourceAndAttenuatesWithDistance() {
         val left = Point3(-3.0, .5, -4.0).stereo(.5f)
         val right = Point3(3.0, .5, -4.0).stereo(.5f)
