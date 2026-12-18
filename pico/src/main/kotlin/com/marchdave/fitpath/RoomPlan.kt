@@ -57,4 +57,21 @@ internal class Survey(val plan: RoomPlan, val spanIndex: Int = 0, val a: Boolean
     val span = plan.spans[spanIndex]
     val measured get() = a && b
     fun mark(first: Boolean) = Survey(plan, spanIndex, a || first, b || !first)
+
+    // Place each button just inside its wall. The measurement still uses the
+    // original anchors, even if the viewer is off-centre in a narrow hall.
+    fun pinPosition(first: Boolean, viewer: WalkView): Point3 {
+        val point = if (first) span.start else span.end
+        fun labelAxis(anchor: Double, eye: Double, a: Double, b: Double): Double {
+            val projected = .89 * (anchor / 100) + .11 * eye
+            if (spanIndex == 0 || a == b) return projected
+            val inset = PIN_WIDTH_METRES / 2 + .015
+            return projected.coerceIn(minOf(a, b) / 100 + inset, maxOf(a, b) / 100 - inset)
+        }
+        val x = labelAxis(point.x, viewer.x, span.start.x, span.end.x)
+        val z = labelAxis(point.z, viewer.z, span.start.z, span.end.z)
+        return viewer.toStage(x, point.y / 100, z)
+    }
 }
+
+internal const val PIN_WIDTH_METRES = .145f

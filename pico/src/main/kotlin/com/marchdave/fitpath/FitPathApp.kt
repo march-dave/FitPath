@@ -142,12 +142,8 @@ private class Models {
         homeModels.load(root)
     }
 
-    private fun pin(entity: Entity, point: Point3, view: WalkView) {
-        val anchor = view.toStage(point.x / 100, point.y / 100, point.z / 100)
-        // Move the labels slightly toward the viewer without moving the survey points.
-        entity.place(anchor.x.toFloat() * .89f, anchor.y.toFloat(),
-            anchor.z.toFloat() * .89f, pinScale)
-    }
+    private fun pin(entity: Entity, point: Point3) =
+        entity.place(point.x.toFloat(), point.y.toFloat(), point.z.toFloat(), pinScale)
 
     fun display(coach: Coach) {
         val scene = coach.visibleScene
@@ -170,7 +166,8 @@ private class Models {
             if (preview) {
                 panel.place(-.79f, 1.38f, -2.22f, panelScale, yaw = 13f)
             } else {
-                panel.place(-.207f, 1.59f, -.713f, panelScale * .258f, yaw = 13f)
+                panel.place(ROUTE_PANEL_X, 1.59f, ROUTE_PANEL_Z, panelScale * ROUTE_PANEL_SCALE,
+                    yaw = ROUTE_PANEL_YAW)
             }
         }
         pinA.show(survey != null)
@@ -227,8 +224,8 @@ private class Models {
         plaque.place(jamb.x.toFloat(), jamb.y.toFloat(), jamb.z.toFloat(),
             plaqueScale, yaw = view.yaw.toFloat())
         if (survey != null) {
-            pin(pinA, survey.span.start, view)
-            pin(pinB, survey.span.end, view)
+            pin(pinA, survey.pinPosition(true, view))
+            pin(pinB, survey.pinPosition(false, view))
             return
         }
         if (editing) return
@@ -263,16 +260,19 @@ private fun FitPathStage() {
     FitSounds(coach)
     val models = remember { Models() }
     val metersPerPixel = 1.dp.toMeters / LocalDensity.current.density
-    val panelScale = .96f / PANEL_WIDTH.dp.toMeters
-    val pinScale = .145f / PIN_SIZE.dp.toMeters
+    val panelScale = PANEL_WIDTH_METRES / PANEL_WIDTH.dp.toMeters
+    val pinScale = PIN_WIDTH_METRES / PIN_SIZE.dp.toMeters
     val plaqueScale = .90f / PLAQUE_WIDTH.dp.toMeters
     val target = remember { TargetEntity.any { models.isDraggable(it, coach.inRoom && coach.room.editing) } }
-    LaunchedEffect(coach.playing) {
-        if (!coach.playing) return@LaunchedEffect
+    val animating = coach.playing || coach.recentering
+    LaunchedEffect(animating) {
+        if (!animating) return@LaunchedEffect
         var last = withFrameNanos { it }
-        while (coach.playing) {
+        while (coach.playing || coach.recentering) {
             val now = withFrameNanos { it }
-            coach.advance(((now - last) / 1e9).coerceIn(0.0, .08))
+            val seconds = ((now - last) / 1e9).coerceIn(0.0, .08)
+            if (coach.playing) coach.advance(seconds)
+            if (coach.recentering) coach.advanceView(seconds)
             last = now
         }
     }
@@ -280,7 +280,9 @@ private fun FitPathStage() {
     SpatialView(
         modifier = Modifier.pointerInput(models) {
             detectSpatialDragGesture(context, targetedToEntity = target,
-                onDragEnd = { coach.endDrag() }) {
+                onDragStart = { _, _ -> coach.beginDrag() },
+                onDragEnd = { coach.endDrag() },
+                onDragCancel = { coach.cancelDrag() }) {
                 val d = it.dragAmount
                 coach.drag(d.x * metersPerPixel, d.y * metersPerPixel, d.z * metersPerPixel)
             }
