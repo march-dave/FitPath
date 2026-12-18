@@ -1,14 +1,20 @@
-# FitPath Hands — Will It Fit Through the Door?
+# FitPath Hands
 
-A Kotlin/JVM desktop prototype for an independent PICO adaptation of ARMeasureToolbox. Compare a straight doorway, an L-shaped corridor and an elevator. Try a different sofa or change how you carry it. The desktop implementation uses Swing and a local 3D renderer. It requires no headset, PICO SDK, emulator, account or network service.
+**A sofa can fit through the door and still get stuck around the corner.** FitPath lets you try the move in 3D before you lift anything. Measure a floor plan, grab the sofa and try the turn. If it jams, stand the same sofa on end and check the clearance again.
+
+![FitPath simulating two hands turning an upright sofa at a hallway corner with 2 cm of clearance](docs/hands-turn.png)
+
+This is a Kotlin/JVM desktop prototype for a future PICO spatial app. It uses Swing and a local 3D renderer. You can try the simulated hands shown above without a camera, headset or PICO SDK. This version builds a desktop app only.
 
 ## Run
 
-Use JDK 17. Open this Gradle project in Android Studio and select **FitPath 3D**, or use the wrapper from the project directory.
+Install JDK 17 for the Kotlin toolchain. The [Gradle daemon configuration](gradle/gradle-daemon-jvm.properties) selects JDK 25, which Gradle can download on first use. Open this project in Android Studio and select **FitPath 3D**, or use the wrapper from the project directory.
 
 ```sh
 ./gradlew studio
 ```
+
+For a quick tour, select **Hands → Watch hand demo**. To see why lifting helps, select **L-turn → Move My Sofa Upright**. The 180 cm sofa fits through the 90 cm doorway lengthwise but needs to stand on end to turn in the sample hallway.
 
 For webcam control, build the local app on macOS 12 or later with JDK 17 and Xcode Command Line Tools. The packaged app includes Java and a native Vision bridge.
 
@@ -115,4 +121,10 @@ The original console demo remains available under `run`. Tests exercise distance
 - `PassageGuide.kt` computes the approach and turn. `GuidedRoute.kt` provides the same motion for playback, practice and timeline scrubbing.
 - `desktop/` contains the 3D meshes, camera, depth and shadow passes, English UI and input handling. These desktop classes depend on Java AWT and Swing.
 
-Keep the published Android project separate. The next PICO milestone is to supply two scene points from the spatial runtime, convert units to centimetres, call the shared geometry functions, and implement native spatial rendering and input. The current desktop app does not produce an Android APK.
+FitPath is developed separately from ARMeasureToolbox, the Android app that inspired its two-point measurement workflow. The next PICO milestone is to supply two scene points from the spatial runtime, convert units to centimetres, call the shared geometry functions, and implement native spatial rendering and input.
+
+## How the hand controls were built
+
+The first Git snapshot captures the working desktop prototype. During development, three OpenAI Codex agents worked in parallel on [camera input](packaging/macos/HandVision.mm), [collision checks](src/main/kotlin/fitpath/FreeMove.kt) and [pinch detection](src/main/kotlin/fitpath/desktop/GripTracker.kt). The development session listed `gpt-6.3-astra` for these agents.
+
+After integration, a [round-trip test](src/test/kotlin/fitpath/desktop/HandMoveTest.kt) used simulated pinches to move the sofa through the corner and back. It caught a tiny residual tilt at the starting position. [The movement code](src/main/kotlin/fitpath/desktop/HandMove.kt) now uses the exact target pose on the last step. The original equality check stayed in place. All 100 desktop tests passed in a fresh build of the first snapshot.
