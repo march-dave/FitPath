@@ -8,7 +8,7 @@ private const val END_MARGIN = 2.0
 /** Straight entry on the cabin centerline. The bottom of the rotated box stays on the floor. */
 fun planElevator(spec: PivotSpec): PivotRoute {
     val diagonal = hypot(spec.length, spec.height)
-    val startZ = JAMB_FRONT + diagonal / 2 + 25.0
+    val startZ = JAMB_FRONT + diagonal / 2 + maxOf(25.0, spec.doorSideGap)
     val travelLength = if (spec.upright) spec.height else spec.length
     val travelHeight = if (spec.upright) spec.length else spec.height
     val half = travelLength / 2
@@ -47,12 +47,12 @@ fun planElevator(spec: PivotSpec): PivotRoute {
     val arc = Math.toRadians(tilt) * diagonal / 2
     val liftEnd = if (hitsFoyer) 1.0 else arc / (arc + startZ - stopZ)
     // Straight entry is centred. The rear clearance is smallest when parked.
-    val minimumGap = if (obstacle != null) null else minOf(
-        spec.entryClearance(), (spec.cabinWidth - spec.depth) / 2,
-        (spec.cabinDepth - travelLength) / 2, CABIN_HEIGHT - travelHeight
-    )
+    val gap = if (obstacle != null) null else spec.entryClearance()
+        .limitedBy((spec.cabinWidth - spec.depth) / 2, ClearanceLimit.CABIN_WIDTH)
+        .limitedBy((spec.cabinDepth - travelLength) / 2, ClearanceLimit.CABIN_DEPTH)
+        .limitedBy(CABIN_HEIGHT - travelHeight, ClearanceLimit.CABIN_HEIGHT)
     fun ease(t: Double) = t * t * (3 - 2 * t)
-    return PivotRoute(obstacle, limit, recommended, minimumGap) { fraction ->
+    return PivotRoute(obstacle, limit, recommended, gap?.cm, gap?.factor) { fraction ->
         require(fraction.isFinite())
         val t = fraction.coerceIn(0.0, 1.0)
         if (hitsFoyer || t < liftEnd) {

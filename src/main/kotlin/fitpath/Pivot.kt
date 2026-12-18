@@ -20,11 +20,24 @@ data class PivotSpec(
     val ceilingHeight: Double = 260.0
 )
 
+enum class ClearanceLimit {
+    DOOR_WIDTH, DOOR_HEIGHT, CEILING, CORNER, CABIN_WIDTH, CABIN_DEPTH, CABIN_HEIGHT
+}
+
+internal data class RouteClearance(val cm: Double, val factor: ClearanceLimit) {
+    // Prefer the doorway when it ties another constraint.
+    fun limitedBy(gap: Double, at: ClearanceLimit) = if (gap < cm) RouteClearance(gap, at) else this
+}
+
+internal val PivotSpec.doorSideGap get() = (door - depth) / 2
+
 /** The lift reaches its highest point before the body is vertical. */
-internal fun PivotSpec.entryClearance(): Double {
+internal fun PivotSpec.entryClearance(): RouteClearance {
     val carriedHeight = if (upright) length else height
     val peak = if (upright) hypot(length, height) else height
-    return minOf((door - depth) / 2, doorHeight - carriedHeight, ceilingHeight - peak)
+    return RouteClearance(doorSideGap, ClearanceLimit.DOOR_WIDTH)
+        .limitedBy(doorHeight - carriedHeight, ClearanceLimit.DOOR_HEIGHT)
+        .limitedBy(ceilingHeight - peak, ClearanceLimit.CEILING)
 }
 
 data class PivotPose(val x: Double, val z: Double, val turn: Double = 0.0, val tilt: Double = 0.0)
@@ -37,6 +50,9 @@ class PivotRoute(
     val recommended: Double?,
     /** Smallest gap in cm along a completed guided route, including the lift. */
     val minimumGap: Double? = null,
+    val limitingFactor: ClearanceLimit? = null,
+    /** Minimum horizontal wall clearance during the guided turn alone. */
+    val cornerGap: Double? = null,
     val sample: (Double) -> PivotFrame
 ) {
     val fits get() = obstacle == null
