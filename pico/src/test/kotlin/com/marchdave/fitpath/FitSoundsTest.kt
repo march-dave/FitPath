@@ -6,6 +6,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FitSoundsTest {
+    @Test fun cushionLandingsHaveIndependentVoicesAndRespectDropSpeedAndMute() {
+        val cushions = CushionSounds()
+        val left = Point3(-1.0, .07, -2.0)
+        val right = Point3(1.0, .07, -2.0)
+        val played = mutableListOf<Triple<Cue, Point3, Float>>()
+        cushions.land(left, 2.0) // Not started or muted
+        cushions.output = { cue, point, gain -> played.add(Triple(cue, point, gain)) }
+        cushions.land(left, .01) // Almost stationary
+        cushions.land(left, 1.0)
+        cushions.land(right, 4.5)
+        cushions.output = null
+        cushions.land(right, 1.0)
+        assertEquals(listOf(Cue.CUSHION_A, Cue.CUSHION_B), played.map { it.first })
+        assertEquals(listOf(left, right), played.map { it.second })
+        assertTrue(played.first().third in 0f..1f && played.first().third < played.last().third)
+        assertEquals(1f, played.last().third, 0f)
+    }
+
     @Test fun spatialVolumeUpdatesAtMostEvery100msExceptForStartsAndFades() {
         val volume = SlideVolume()
         val frames = (0..60).map { it * 1000L / 60 }

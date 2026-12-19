@@ -1,5 +1,6 @@
 package com.marchdave.fitpath
 
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -22,7 +23,9 @@ internal fun plan(spec: PivotSpec) =
     if (spec.place == Place.CORNER) planCorner(spec) else planElevator(spec)
 
 internal const val RUG_HEIGHT = .008f
-private const val GRIP_THRESHOLD_METRES = .015f
+internal const val GRIP_THRESHOLD_METRES = .015f
+
+internal enum class DragMode { MOVE, ROTATE, TILT_AND_TURN }
 
 internal class Coach(
     savedHome: HomeDimensions = HomeDimensions(),
@@ -30,6 +33,7 @@ internal class Coach(
     soundOff: Boolean = false
 ) {
     var muted by mutableStateOf(soundOff)
+    val cushions = Cushions()
     var lesson by mutableStateOf(if (offerTutorial) Lesson.MOVE else null)
         private set
     var tutorialCompleted by mutableStateOf(!offerTutorial)
@@ -95,10 +99,34 @@ internal class Coach(
         lesson = Lesson.MOVE
     }
 
-    fun beginDrag() {
+    private var cushionDrag: Cushion? = null
+    val sofaFrame get() = SofaFrame.from(pose, spec)
+    val movingCushions get() = scene != Scene.SOFA && !controlsLocked &&
+        cushions.items.any { it.moving(pose.tilt) }
+
+    fun tapCushion(item: Cushion?, dragging: Boolean = false) {
+        if (controlsLocked || scene == Scene.SOFA) return
+        val held = cushions.held
+        if (item == null) {
+            if (pose.tilt <= 5) held?.release(sofaFrame, replace = true)
+        } else if (item.pickable) {
+            playing = false
+            held?.release(sofaFrame)
+            if (held != item) item.pick(view, dragging)
+        }
+    }
+
+    fun beginDrag(item: Cushion? = null) {
         if (controlsLocked) return
+        if (item != null && item.detached) {
+            playing = false
+            cushionDrag = item
+            if (item.pickable && item != cushions.held) tapCushion(item, dragging = true)
+            return
+        }
         gripping = true
         if (scene == Scene.SOFA) return
+        tiltGrip = if (tiltByDrag) TiltGrip() else null
         practiceGrip = null
         pendingX = 0f
         pendingY = 0f
@@ -108,16 +136,33 @@ internal class Coach(
     }
 
     fun endDrag() {
+        if (cushionDrag != null) {
+            releaseCushion()
+            return
+        }
+        if (tiltGrip?.started == true && manual && tiltByDrag && !controlsLocked) {
+            move.alignOnRelease()
+            manualPose = move.pose
+        }
         releaseView()
         if (lesson == Lesson.MOVE && hypot(shiftX, shiftZ) >= .03f) {
             lesson = Lesson.ROTATE
-            turnByDrag = true
+            dragMode = DragMode.ROTATE
         }
     }
 
-    fun cancelDrag() = releaseView()
+    private fun releaseCushion() {
+        cushionDrag?.release(sofaFrame)
+        cushionDrag = null
+    }
+
+    fun cancelDrag() {
+        releaseCushion()
+        releaseView()
+    }
 
     private fun releaseView() {
+        tiltGrip = null
         gripping = false
         val drag = dragView ?: return
         if (drag.progress != null) return
@@ -151,11 +196,17 @@ internal class Coach(
         dragView = null
     }
     var dimension by mutableStateOf(Dimension.LENGTH)
-    var turnByDrag by mutableStateOf(false)
+    var dragMode by mutableStateOf(DragMode.MOVE)
+    val turnByDrag get() = dragMode != DragMode.MOVE
+    val tiltByDrag get() = dragMode == DragMode.TILT_AND_TURN
     var spec by mutableStateOf(PivotSpec())
         private set
     var route by mutableStateOf(plan(spec))
         private set
+    private val plannedSweep by derivedStateOf { FloorSweep(spec, route) }
+    // Free drags can depart from the plan. Never paint a predicted path as their history.
+    val showingPlan get() = scene != Scene.SOFA && !controlsLocked && !manual && !returning && !firstTry
+    val sweep: FloorSweep? get() = if (showingPlan) plannedSweep else null
     var progress by mutableStateOf(0.0)
         private set
     var playing by mutableStateOf(false)
@@ -169,6 +220,7 @@ internal class Coach(
     var practicing by mutableStateOf(false)
         private set
     private var stops = emptyList<Double>()
+    private var tiltGrip: TiltGrip? = null
     private var practiceGrip by mutableStateOf<ClosedFloatingPointRange<Double>?>(null)
     private var pendingX = 0f
     private var pendingY = 0f
@@ -202,7 +254,7 @@ internal class Coach(
     // fraction of a centimetre to spare must not trigger the contact marker.
     val cornerContact get() = spec.place == Place.CORNER && !returning &&
         if (manual) cornerGap < .1 else progress == 1.0 && route.obstacle == fitpath.Obstacle.CORNER
-    val delivered get() = if (manual) move.delivered && !blocked else progress == 1.0 && route.fits
+    val delivered get() = if (manual) move.delivered && !blocked else !returning && progress == 1.0 && route.fits
     val firstTry get() = progress == 0.0 && !playing && !manual && !returning && !practicing && !demonstrating
     val blocked get() = if (manual) gap < .1 else progress == 1.0 && !route.fits && !returning
     val compact get() = scene != Scene.SOFA && !controlsLocked && !expanded &&
@@ -225,13 +277,13 @@ internal class Coach(
 
     fun editArea(size: AreaSize = room.size) {
         room = room.edit(size)
-        turnByDrag = false
+        dragMode = DragMode.MOVE
     }
 
     fun placeSofa() {
         if (inRoom && room.editing) {
             room = room.confirm(spec)
-            turnByDrag = false
+            dragMode = DragMode.MOVE
         }
     }
     var yaw by mutableStateOf(-15f)
@@ -256,24 +308,27 @@ internal class Coach(
     fun reset() {
         if (inRoom) {
             room = room.center(spec)
-            turnByDrag = false
+            dragMode = DragMode.MOVE
             return
         }
         if (spec.upright) configure(spec.copy(upright = false)) else resetRoute()
     }
 
     private fun resetRoute() {
+        cushionDrag = null
+        cushions.reset()
         playing = false
         reportOpen = false
         returning = false
         gripping = false
+        tiltGrip = null
         practiceGrip = null
         demonstrating = false
         practicing = false
         expanded = false
         heldView = null
         dragView = null
-        turnByDrag = false
+        dragMode = DragMode.MOVE
         survey = null
         progress = 0.0
         manualPose = null
@@ -361,7 +416,10 @@ internal class Coach(
             return
         }
         if (manual || spec.upright != upright) configure(spec.copy(upright = upright), keepView = true)
-        if (progress >= 1.0) progress = 0.0
+        if (progress >= 1.0) {
+            cushions.reset()
+            progress = 0.0
+        }
         playing = !playing
     }
 
@@ -441,6 +499,11 @@ internal class Coach(
 
     fun lift() = adjust { it.copy(tilt = if (it.tilt > 45) 0.0 else 90.0) }
 
+    fun tiltBy(degrees: Int) {
+        if (controlsLocked || scene == Scene.SOFA || !tiltByDrag) return
+        adjust { it.copy(tilt = (it.tilt + degrees).coerceIn(0.0, 90.0)) }
+    }
+
     // Use the displacement from the grab point until the direction is clear.
     // Slow movements add up, while back-and-forth tremor cancels out.
     private fun practiceStroke(dx: Float, dy: Float, dz: Float): Float {
@@ -458,6 +521,11 @@ internal class Coach(
 
     fun drag(dx: Float, dy: Float, dz: Float) {
         if (controlsLocked || !dx.isFinite() || !dy.isFinite() || !dz.isFinite()) return
+        cushionDrag?.let {
+            val (x, z) = view.toFloor(dx.toDouble(), dz.toDouble())
+            it.move(floorPlan, x, -dy.toDouble(), z)
+            return
+        }
         if (practicing && !turnByDrag) {
             // Up or forward advances the move. Sideways strokes work around
             // the bend. The dominant axis prevents diagonal double counting.
@@ -476,7 +544,15 @@ internal class Coach(
             return
         }
         if (turnByDrag) {
-            rotate(dx * 120f)
+            if (tiltByDrag && scene != Scene.SOFA) {
+                val grip = tiltGrip ?: TiltGrip().also { tiltGrip = it }
+                val (right, down) = grip.drag(dx, dy) ?: return
+                val turn = right * 120f
+                val tilt = -down * 120f
+                if (turn != 0f || tilt != 0f) adjust {
+                    it.copy(turn = it.turn + turn, tilt = (it.tilt + tilt).coerceIn(0.0, 90.0))
+                }
+            } else rotate(dx * 120f)
             return
         }
         if (scene == Scene.SOFA) {

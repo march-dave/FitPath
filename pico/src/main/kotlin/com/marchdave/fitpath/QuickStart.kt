@@ -60,7 +60,7 @@ internal fun Tutorial(coach: Coach, lesson: Lesson) {
         Lesson.DOOR -> "Will it fit?"
     }
     val instruction = when (lesson) {
-        Lesson.MOVE -> "Grab a cushion, drag the sofa a little, then let go."
+        Lesson.MOVE -> "Grab the sofa, drag it a little, then let go."
         Lesson.ROTATE -> "Drag the sofa sideways to turn it, or tap a 15° button."
         Lesson.DOOR -> "Try the 90 cm door and the bend beyond it. Watch the gap as you move."
     }

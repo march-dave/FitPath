@@ -39,6 +39,27 @@ class WalkViewTest {
         assertTrue(tag.z > post.z + .07)
     }
 
+    @Test fun cabinContactKeepsBothEdgesOfTheTagInFrontOfTheElevatorDoor() = with(coach) {
+        for (followEnabled in listOf(true, false)) {
+            select(Scene.ELEVATOR)
+            follow(followEnabled)
+            play(false)
+            advance(5.0)
+            assertEquals("Cabin", contactCue)
+            val hit = contactPoint(spec, pose, cornerContact)
+            val tag = requireNotNull(view.cuePosition(hit, 2.6, turn = false, contact = true))
+            val halfWidth = -tag.z * CUE_WIDTH_PER_METRE / 2
+            for (edge in listOf(tag.x - halfWidth, tag.x + halfWidth)) {
+                val edgeZ = view.z + view.toFloor(edge, tag.z).second
+                assertTrue("Clipped tag at z=$edgeZ in $view", edgeZ > floorPlan.front / 100 + .079)
+            }
+            // A depth change must keep the pointer aimed at the same spot on screen.
+            val anchor = view.toStage(hit.x, hit.y, hit.z)
+            assertEquals(maxOf(.092, anchor.x / -anchor.z), tag.x / -tag.z, 1e-9)
+            assertEquals((anchor.y + .41 - 1.6) / anchor.z, (tag.y - 1.6) / tag.z, 1e-9)
+        }
+    }
+
     @Test fun followingKeepsTheFloorLevelAndCentimetresAtFullScale() {
         for (room in listOf(Scene.CORNER, Scene.LOFT, Scene.ELEVATOR)) {
             for (upright in listOf(false, true)) {
@@ -107,11 +128,11 @@ class WalkViewTest {
 
     @Test fun singleGripTurnDoesNotTranslateAndStillHitsTheDoor() = with(coach) {
         val initial = pose
-        turnByDrag = true
+        dragMode = DragMode.ROTATE
         drag(.25f, -.1f, -.02f)
         assertEquals(initial.copy(turn = 30.0), pose)
         drag(.5f, 0f, 0f)
-        turnByDrag = false
+        dragMode = DragMode.MOVE
         drag(0f, -1f, 0f)
         assertEquals(355.0, pose.z, .04)
         assertTrue(gap > 0.0)

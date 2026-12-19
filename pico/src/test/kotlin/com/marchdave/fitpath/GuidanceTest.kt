@@ -29,6 +29,57 @@ class GuidanceTest {
         practice()
     }
 
+    @Test fun minimumFollowsTheChosenCarryAndTheVerdictWaitsForCompletion() {
+        with(Coach(HomeDimensions(door = 100, entry = 130, exit = 130))) {
+            select(Scene.HOME)
+            assertNull(guidedMinimum)
+            play(false)
+            advance(4.0)
+            assertEquals("5.7 cm", guidedMinimum?.cm())
+            assertNull(spareText)
+            advance(4.0)
+            assertTrue(gap > guidedMinimum!!)
+            assertEquals("Fits! 5.7 cm to spare", actionTitle)
+            play(true)
+            assertTrue(returning)
+            assertNull(guidedMinimum)
+            assertNull(spareText)
+            assertEquals("Back up to the start", actionTitle)
+            advance(2.5)
+            assertEquals("10.0 cm", guidedMinimum?.cm())
+            advance(8.0)
+            assertEquals("Fits! 10.0 cm to spare", actionTitle)
+            report(true)
+            assertNull(guidedMinimum)
+        }
+    }
+
+    @Test fun playbackShowsDistanceThroughTheDoorEvenIfTiltWasSelected() = with(Coach()) {
+        select(Scene.CORNER)
+        dragMode = DragMode.TILT_AND_TURN
+        assertTrue(turnHint)
+        play(false)
+        advance(2.0)
+        assertEquals(Phase.ENTER, phase)
+        assertFalse(turnHint)
+        advance(6.0)
+        play(true)
+        assertTrue(returning)
+        assertFalse(turnHint)
+    }
+
+    @Test fun manualDeliveryCannotClaimThePlannedClearance() = with(Coach()) {
+        select(Scene.ELEVATOR)
+        play(true)
+        advance(5.0)
+        assertEquals("Fits! 5.0 cm to spare", actionTitle)
+        drag(.01f, 0f, 0f)
+        assertTrue(manual && delivered)
+        assertNull(guidedMinimum)
+        assertNull(spareText)
+        assertEquals("Delivered", actionTitle)
+    }
+
     @Test fun flatAttemptDoesNotRevealTheLiftOrOfferAnImpossibleReplay() {
         with(Coach(HomeDimensions(doorHeight = 180))) {
             select(Scene.HOME)
@@ -45,6 +96,8 @@ class GuidanceTest {
             advance(8.0)
             assertTrue(blocked)
             assertFalse(delivered)
+            assertNull(guidedMinimum)
+            assertNull(spareText)
         }
     }
 
@@ -72,6 +125,8 @@ class GuidanceTest {
 
     @Test fun eachGripReachesOneStepWithTheCameraHeldAndAnExactEndPose() = with(rehearsal()) {
         assertTrue(practicing)
+        assertEquals("5.0 cm", guidedMinimum?.cm())
+        assertNull(spareText)
         assertTrue(leadPose!!.tilt > 0.0)
         assertFalse(firstTry)
         val expected = route.practiceStops() + 1.0
@@ -97,6 +152,7 @@ class GuidanceTest {
             assertEquals(followView(floorPlan, pose), view)
         }
         assertTrue(delivered)
+        assertEquals("Fits! 5.0 cm to spare", actionTitle)
         assertNull(leadPose)
         assertEquals(90.0, pose.turn, .001)
         assertEquals(90.0, pose.tilt, .001)
@@ -239,6 +295,7 @@ class GuidanceTest {
                 assertFalse(blocked)
             }
             assertTrue(delivered)
+            assertEquals("Fits! < 0.01 cm to spare", actionTitle)
             practice()
             assertTrue(practicing)
             assertFalse(spec.upright)

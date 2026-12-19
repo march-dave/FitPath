@@ -14,7 +14,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
 import fitpath.Phase
-import kotlin.math.roundToInt
 
 internal const val CUE_WIDTH = 398
 internal const val CUE_HEIGHT = 126
@@ -24,16 +23,19 @@ internal const val CUE_WIDTH_PER_METRE = .269
 internal fun SofaCue(coach: Coach) {
     val blocked = coach.blocked
     val delivered = coach.delivered && !blocked
+    val spare = coach.spareText
     val tint = when {
         blocked -> Coral
         delivered -> Mint
         else -> Ice
     }
     val name = when {
-        blocked -> if (coach.cornerContact) "Corner" else "Blocked"
+        blocked -> coach.contactCue
+        spare != null -> "Fits!"
         delivered -> "Delivered"
         coach.releaseToContinue -> "Release"
         coach.returning -> "Back up"
+        coach.manual && coach.tiltByDrag -> "Tilt"
         coach.manual -> if (coach.turnHint) "Rotate" else "Move"
         coach.practicing && coach.progress == 0.0 -> "Drag up"
         else -> when (coach.phase) {
@@ -47,11 +49,14 @@ internal fun SofaCue(coach: Coach) {
         }
     }
     val detail = when {
+        spare != null -> spare
         delivered -> if (coach.pose.tilt > 89.0) "On end" else if (coach.pose.tilt < 1.0) "Flat" else "Tilted"
         coach.releaseToContinue -> "& regrip"
         coach.practicing && coach.progress == 0.0 -> if (coach.spec.upright) "to lift" else "to move"
-        !blocked && !coach.returning && coach.turnHint -> "${coach.pose.turn.roundToInt()}°"
-        !blocked && !coach.returning && coach.phase == Phase.LIFT && !coach.manual -> "${coach.pose.tilt.roundToInt()}°"
+        !blocked && coach.manual && coach.tiltByDrag ->
+            "${coach.pose.tilt.angleText()}  ·  Turn ${coach.pose.turn.angleText()}"
+        !blocked && !coach.returning && coach.turnHint -> coach.pose.turn.angleText()
+        !blocked && !coach.returning && coach.phase == Phase.LIFT && !coach.manual -> coach.pose.tilt.angleText()
         else -> coach.gap.cm() + " gap"
     }
     val shape = RoundedCornerShape(46.dp)

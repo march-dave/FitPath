@@ -7,7 +7,7 @@ effects = {}
 for name, color, emission in [
     ('Ice', 'c1ffff', (.36, .94, 1)), ('Cyan', '1cdbff', (.008, .61, 1)),
     ('Green', '29fc97', (.01, .98, .34)), ('Red', 'ff3129', (1, .018, .012)),
-    ('Hot', 'ffcbc2', (1, .44, .34))
+    ('Hot', 'ffcbc2', (1, .44, .34)), ('Ink', '0d2638', (.004,.018,.026))
 ]:
     c.paints[name] = color, .65
     effects[name] = dict(emissiveFactor=emission, doubleSided=True)
@@ -52,6 +52,8 @@ def arc(color, r, lo, hi, width, glow=0, core=False):
 
 def outline(color):
     # Normalized to the flat sofa. The moving projection uses the tilted reach.
+    # Floor details use opaque emissive lines. On PICO, transparent glow skirts
+    # around them can cut holes in the translucent swept-path layer below.
     for s in (-1,1):
         for t in (-1,1):
             corner = []
@@ -60,8 +62,8 @@ def outline(color):
                 corner.append((c.add((s*.799,0,t*.304),c.mul(n,.118)),n))
             corner.insert(0, ((s*.49,0,t*.422),(0,0,t)))
             corner.append(((s*.917,0,t*.106),(s,0,0)))
-            ribbon(color,corner,.015,.082,True)
-        ribbon(color,[((x,0,s*.422),(0,0,s)) for x in (-.46,.46)],.006,.038)
+            ribbon(color,corner,.018,core=True)
+        ribbon(color,[((x,0,s*.422),(0,0,s)) for x in (-.46,.46)],.008)
     save(color.lower())
 
 
@@ -97,8 +99,8 @@ def arrow():
     # The arrow faces -Z, the initial direction of travel in every plan.
     for s in (-1,1):
         ribbon('Cyan',[((s*.104,0,.04), (0,0,1)), ((0,0,-.043),(0,0,1))],
-               .021,.083,True)
-    ribbon('Cyan',[((0,0,z),(1,0,0)) for z in (.055,.195)],.009,.038)
+               .024,core=True)
+    ribbon('Cyan',[((0,0,z),(1,0,0)) for z in (.055,.195)],.012)
     save('step')
     arc('Cyan',.46,-1.22,1.0,.04,.099,True)
     # Arrowhead tangent to the end of the arc.
@@ -112,6 +114,21 @@ def arrow():
     save('turn')
 
 
+def tilt():
+    # Face the viewer along +Z. A dark keyline keeps the two tips legible
+    # against light plaster, while the ice centre matches the rotation arc.
+    def layer(mat, z, shaft, wing, base, tip):
+        def face(points):
+            c.face(mat, [(x,y,z) for x,y in points], c.front, c.paints[mat][0])
+        face([(-shaft,-base), (shaft,-base), (shaft,base), (-shaft,base)])
+        for s in (-1,1):
+            face([(-wing,s*base), (wing,s*base), (0,s*tip)])
+    layer('Ink',  0,    .033,.087,.102,.208)
+    layer('Cyan', .003, .024,.068,.111,.193)
+    layer('Ice',  .006, .010,.038,.122,.170)
+    save('tilt')
+
+
 def target():
     arc('Red',.092,0,tau,.016,.167)
     arc('Hot',.067,0,tau,.005)
@@ -120,7 +137,7 @@ def target():
         arc('Red',.133,pi*i/2-.36,pi*i/2+.36,.008)
     save('hit')
     for i in range(6):
-        arc('Green',.65,tau*i/6+.035,tau*(i+1)/6-.035,.014,.073,True)
+        arc('Green',.65,tau*i/6+.035,tau*(i+1)/6-.035,.017,core=True)
     save('wave')
 
 
@@ -128,5 +145,6 @@ if __name__ == '__main__':
     for tint in ('Cyan','Red','Green'):
         outline(tint)
     arrow()
+    tilt()
     target()
     trim()

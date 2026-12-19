@@ -1,6 +1,32 @@
-"""A padded frame striking a hollow wall. All times are in seconds."""
+"""Sofa and cushion impacts. All times are in seconds."""
 from math import exp, sin, tanh, tau
 from random import Random
+from friction import resonance
+
+
+def cushion_impact(rate, seed):
+    """Soft contact, air escaping through fabric, then the far edge settling."""
+    rng = Random(seed)
+    scale = rng.uniform(.90, 1.10)
+    floor = resonance(rate, 116 * scale, 46)
+    padding = resonance(rate, 206 * scale, 112)
+    cloth = resonance(rate, 640 * scale, 355)
+    fibres = resonance(rate, 1940 * scale, 1330)
+    settle = rng.uniform(.07, .11)
+    samples = []
+
+    def pulse(t, attack, decay):
+        return (1 - exp(-t / attack)) * exp(-t / decay) if t > 0 else 0.
+
+    for i in range(round(.39 * rate)):
+        t = i / rate
+        noise = rng.uniform(-1, 1)
+        weight = pulse(t, .008, .030) + .20 * pulse(t - settle, .006, .024)
+        brush = pulse(t, .012, .071) + .50 * pulse(t - settle, .009, .054)
+        body = .80 * floor(noise * weight) + .65 * padding(noise * weight)
+        fabric = (.21 * cloth(noise) + .067 * fibres(noise)) * brush
+        samples.append(tanh(1.16 * (body + fabric)))
+    return samples
 
 
 def wall_impact(rate):

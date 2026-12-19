@@ -2,6 +2,7 @@ package com.marchdave.fitpath
 
 import fitpath.PivotPose
 import fitpath.Point3
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -20,7 +21,8 @@ private val leftZ = ROUTE_PANEL_Z + halfPanel * sin(panelYaw)
 /** Viewer position on the plan, in metres. The PICO floor and eye height stay fixed.
  * Only rotate the room about Y. The dimensions of every mesh remain unchanged. */
 internal data class WalkView(
-    val x: Double, val z: Double, val yaw: Double, val openCorner: Double = 0.0
+    val x: Double, val z: Double, val yaw: Double, val openCorner: Double = 0.0,
+    private val elevatorFront: Double? = null
 ) {
     private val radians = Math.toRadians(yaw)
     private val c = cos(radians)
@@ -42,9 +44,17 @@ internal data class WalkView(
         if (distance <= .65) return null
         val eye = 1.60
         val rise = anchor.y + (if (turn && !contact) .61 else .41) - eye
-        val halfHeight = distance * CUE_WIDTH_PER_METRE * CUE_HEIGHT / CUE_WIDTH / 2
+        val centerX = maxOf(.092 * distance, point.x)
+        val halfWidth = distance * CUE_WIDTH_PER_METRE / 2
+        val halfHeight = halfWidth * CUE_HEIGHT / CUE_WIDTH
         val headroom = ceilingMetres - eye - .04
         var k = if (openCorner > .95 || contact) .78 else minOf(.82, 1.48 / distance)
+        if (elevatorFront != null) {
+            // A viewer-facing panel is angled relative to the jamb. Project its
+            // farthest edge onto the room's Z axis and leave 8 cm in the lobby.
+            val farDepth = distance * c - centerX * s + halfWidth * abs(s)
+            if (farDepth > 0) k = minOf(k, (z - elevatorFront - .08) / farDepth)
+        }
         if (openCorner > .025) {
             // The cutaway keeps a vertical post at the elbow. In wide halls
             // it can cross the exit label even when the wall is hidden.
@@ -56,7 +66,7 @@ internal data class WalkView(
             k = minOf(k, maxOf(1.0 / distance, headroom / (rise + halfHeight)))
         }
         val y = eye + minOf(rise * k, headroom - halfHeight * k)
-        return Point3(maxOf(.092 * distance, point.x) * k, y, -distance * k)
+        return Point3(centerX * k, y, -distance * k)
     }
 }
 
@@ -104,8 +114,8 @@ internal fun followView(plan: RoomPlan, pose: PivotPose): WalkView {
     }
     val targetX = x.coerceIn(center - .30, if (elevator) .30 else 3.30)
     val angle = Math.toDegrees(atan2(targetX - eyeX, eyeZ - z)) - 12.0
-    val view = WalkView(eyeX, eyeZ, angle, opening)
-    return if (elevator) view else view.clearJamb(plan)
+    if (elevator) return WalkView(eyeX, eyeZ, angle, elevatorFront = plan.front / 100)
+    return WalkView(eyeX, eyeZ, angle, opening).clearJamb(plan)
 }
 
 /** Stand opposite the selected pair of jambs/walls, with both pins in view. */
