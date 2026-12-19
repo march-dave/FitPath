@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -30,6 +31,23 @@ class FreeMove(val spec: PivotSpec) {
     fun reset() {
         pose = home
         gap = clearance(home)
+    }
+
+    /** A release may align the box, but must never push it partway into
+     * an obstacle. Check the direct angular sweep without wall sliding. */
+    fun alignOnRelease() {
+        fun nearAxis(angle: Double): Double {
+            val axis = (angle / 90.0).roundToInt() * 90.0
+            return if (abs(axis - angle) <= 3.0) axis else angle
+        }
+        val from = pose
+        val before = gap
+        val target = from.copy(turn = nearAxis(from.turn), tilt = nearAxis(from.tilt))
+        if (target == from || before < .1) return
+        if (!advance(target) || gap < .1) {
+            pose = from
+            gap = before
+        }
     }
 
     /** Returns true if the requested movement was constrained. */

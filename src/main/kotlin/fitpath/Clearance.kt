@@ -12,19 +12,21 @@ import kotlin.math.sqrt
 fun clearanceCm(s: PivotSpec, p: PivotPose): Double = clearance(s, p, null)
 
 /** A point on the sofa's collision box nearest to the room, in centimetres. */
-fun nearestSofaPointCm(s: PivotSpec, p: PivotPose): Point3 {
-    val nearest = NearestPoint()
-    clearance(s, p, nearest)
-    return nearest.point
-}
+fun nearestSofaPointCm(s: PivotSpec, p: PivotPose): Point3 = nearestPoint(s, p).point
+
+/** The surface beside the contact marker, independent of the planned route. */
+fun nearestObstacle(s: PivotSpec, p: PivotPose): Obstacle = nearestPoint(s, p).obstacle
+
+private fun nearestPoint(s: PivotSpec, p: PivotPose) = NearestPoint().also { clearance(s, p, it) }
 
 // Only the marker needs a witness. The swept collision checks skip this work.
 private class NearestPoint {
     lateinit var point: Point3
+    lateinit var obstacle: Obstacle
     private var minimum = Double.POSITIVE_INFINITY
     private var overlap = Double.POSITIVE_INFINITY
 
-    fun consider(a: Point3, b: Point3, t: Double, squared: Double, inset: Double = 0.0) {
+    fun consider(a: Point3, b: Point3, t: Double, squared: Double, surface: Obstacle, inset: Double = 0.0) {
         // Prefer the exposed lip of a jamb or lintel, then the uppermost
         // contact, when an entire edge is equally close to the obstruction.
         val epsilon = 1e-10
@@ -35,6 +37,7 @@ private class NearestPoint {
         }
         minimum = squared
         overlap = inset
+        obstacle = surface
         point = Point3(a.x + t * (b.x - a.x), y, a.z + t * (b.z - a.z))
     }
 }
@@ -63,8 +66,15 @@ private fun clearance(s: PivotSpec, p: PivotPose, nearest: NearestPoint?): Doubl
     val far = Double.NEGATIVE_INFINITY
     val gap = minOf(s.ceilingHeight - top, vertices.minOf { it.z } - back)
     if (nearest != null) for (v in vertices) {
-        val d = maxOf(0.0, minOf(s.ceilingHeight - v.y, v.z - back))
-        nearest.consider(v, v, 0.0, d * d)
+        val above = s.ceilingHeight - v.y
+        val behind = v.z - back
+        val d = maxOf(0.0, minOf(above, behind))
+        val surface = when {
+            above <= behind -> Obstacle.CEILING
+            corner -> Obstacle.HALL
+            else -> Obstacle.CABIN
+        }
+        nearest.consider(v, v, 0.0, d * d, surface)
     }
     if (gap <= 0.0) return 0.0
     var minimum = gap * gap
@@ -72,27 +82,27 @@ private fun clearance(s: PivotSpec, p: PivotPose, nearest: NearestPoint?): Doubl
     // A wall extends vertically, a lintel horizontally. Project onto XZ or
     // YZ respectively. The projection's outline is formed by projected edges
     // of the box, including its sloping top during a lift.
-    fun wall(lo: Double, hi: Double, offset: (Point3) -> Double) {
+    fun wall(surface: Obstacle, lo: Double, hi: Double, offset: (Point3) -> Double) {
         for (i in vertices.indices) {
             val a = vertices[i]
             for (axis in 0..2) {
                 val bit = 1 shl axis
                 if (i and bit != 0) continue
                 val b = vertices[i or bit]
-                minimum = minOf(minimum, gapSquared(offset(a), a, offset(b), b, lo, hi, nearest))
+                minimum = minOf(minimum, gapSquared(offset(a), a, offset(b), b, lo, hi, nearest, surface))
             }
         }
     }
-    wall(front - 10.0, front) { it.x - (center - half) }
-    wall(front - 10.0, front) { (center + half) - it.x }
-    wall(front - 10.0, front) { s.doorHeight - it.y }
+    wall(Obstacle.DOOR, front - 10.0, front) { it.x - (center - half) }
+    wall(Obstacle.DOOR, front - 10.0, front) { (center + half) - it.x }
+    wall(Obstacle.DOOR, front - 10.0, front) { s.doorHeight - it.y }
     if (corner) {
-        wall(far, front) { it.x + s.hall }
-        wall(0.0, front) { -it.x }
+        wall(Obstacle.HALL, far, front) { it.x + s.hall }
+        wall(Obstacle.HALL, 0.0, front) { -it.x }
     } else {
-        wall(far, 0.0) { it.x + s.cabinWidth / 2 }
-        wall(far, 0.0) { s.cabinWidth / 2 - it.x }
-        wall(far, 0.0) { CABIN_HEIGHT - it.y }
+        wall(Obstacle.CABIN, far, 0.0) { it.x + s.cabinWidth / 2 }
+        wall(Obstacle.CABIN, far, 0.0) { s.cabinWidth / 2 - it.x }
+        wall(Obstacle.CEILING, far, 0.0) { CABIN_HEIGHT - it.y }
     }
     // The swept path stops within 1e-9 cm of contact. Allow for reprojecting
     // that final pose from degrees and resolving the nearest edge again.
@@ -102,7 +112,8 @@ private fun clearance(s: PivotSpec, p: PivotPose, nearest: NearestPoint?): Doubl
 
 /** Squared distance from a segment to the solid region u <= 0, lo <= z <= hi. */
 private fun gapSquared(
-    u0: Double, a: Point3, u1: Double, b: Point3, lo: Double, hi: Double, nearest: NearestPoint?
+    u0: Double, a: Point3, u1: Double, b: Point3, lo: Double, hi: Double,
+    nearest: NearestPoint?, surface: Obstacle
 ): Double {
     val z0 = a.z
     val du = u1 - u0
@@ -114,7 +125,7 @@ private fun gapSquared(
         val z = z0 + t * dz
         val d = z - z.coerceIn(lo, hi)
         val squared = u * u + d * d
-        nearest?.consider(a, b, t, squared, maxOf(0.0, -offset))
+        nearest?.consider(a, b, t, squared, surface, maxOf(0.0, -offset))
         return squared
     }
     if (norm == 0.0) return at(0.0)
