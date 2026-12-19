@@ -20,7 +20,7 @@ class FitSoundsTest {
         assertTrue(volume.shouldWrite(1198))
     }
 
-    @Test fun jambSlideKeepsFrictionAndOneMillimetreTremorDoesNotRepeatTheThud() = with(Coach()) {
+    @Test fun jambSlideKeepsFrictionAndTremorOrMouseStepsDoNotRepeatTheThud() = with(Coach()) {
         select(Scene.CORNER)
         turn(90)
         beginDrag()
@@ -38,42 +38,68 @@ class FitSoundsTest {
         assertEquals(Cue.SLIDE, moveAt(50, x = .02f))
         assertTrue(previous.contact)
         assertNull(moveAt(100))
-        repeat(6) {
-            assertEquals(Cue.SLIDE, moveAt(250L + 500L * it, z = .001f))
-            assertFalse(previous.contact)
-            assertEquals(Cue.SLIDE, moveAt(500L + 500L * it, z = -.001f))
-            assertTrue(previous.contact)
+        // Hand tremor, then single mouse steps of about 1.5 cm in the emulator.
+        listOf(.001f, .015f).forEachIndexed { round, step ->
+            repeat(6) {
+                val ms = 250L + 3000L * round + 500L * it
+                assertEquals(Cue.SLIDE, moveAt(ms, z = step))
+                assertFalse(previous.contact)
+                assertEquals(Cue.SLIDE, moveAt(ms + 250, z = -step))
+                assertTrue(previous.contact)
+            }
         }
-        assertEquals(Cue.SLIDE, moveAt(3500, z = .015f))
-        assertTrue(previous.gapCm >= 1.0)
-        assertEquals(Cue.BUMP, moveAt(4000, z = -.02f))
+        assertEquals(Cue.SLIDE, moveAt(6500, z = .035f))
+        assertTrue(previous.gapCm >= 3.0)
+        assertEquals(Cue.BUMP, moveAt(7000, z = -.04f))
         endDrag()
     }
 
-    @Test fun roomEdgeAllowsSlidingAndRearmsOnlyAfterOneCentimetre() = with(Coach()) {
+    @Test fun compactRoomDragRearmsImpactOnlyWhenClearOfBothWalls() = with(Coach()) {
         studio = false
         editArea(AreaSize.COMPACT)
         placeSofa()
+        beginDrag()
         val cues = SoundCues()
-        val center = soundFrame()
-        drag(.06f, 0f, 0f)
-        val edge = soundFrame()
-        assertEquals(Cue.BUMP, cues.next(center, edge, 0))
-        drag(0f, 0f, .03f)
-        val along = soundFrame()
-        assertTrue(along.contact)
-        assertEquals(Cue.SLIDE, cues.next(edge, along, 100))
-        fun away(cm: Double) = along.copy(contact = false, gapCm = cm,
-            pose = along.pose!!.copy(x = along.pose.x - cm))
-        val near = away(.99)
-        assertEquals(Cue.SLIDE, cues.next(along, near, 500))
-        assertEquals(Cue.SLIDE, cues.next(near, along, 1000))
-        val clear = away(1.0)
-        assertEquals(Cue.SLIDE, cues.next(along, clear, 1400))
-        assertEquals(Cue.BUMP, cues.next(clear, along, 1500))
-        assertEquals(Cue.SLIDE, cues.next(along, clear, 1550))
-        assertEquals(Cue.SLIDE, cues.next(clear, along, 1600)) // Within the 400 ms cooldown.
-        assertNull(cues.next(along, along, 2100))
+        fun moveAt(ms: Long, x: Float = 0f, z: Float = 0f): Cue? {
+            val before = soundFrame()
+            drag(x, 0f, z)
+            return cues.next(before, soundFrame(), ms)
+        }
+
+        // Compact starts with 5 cm on each side. Pull back the same 4 cm
+        // from the side wall twice, changing only the gap to the other wall.
+        assertEquals(Cue.BUMP, moveAt(0, x = .06f))
+        assertEquals(Cue.SLIDE, moveAt(100, z = .03f))
+        assertTrue(soundFrame().contact)
+        assertEquals(Cue.SLIDE, moveAt(500, x = -.04f))
+        assertEquals(2.0, soundFrame().gapCm, 1e-5)
+        assertEquals(Cue.SLIDE, moveAt(1000, x = .04f))
+        assertTrue(soundFrame().contact)
+
+        assertEquals(Cue.SLIDE, moveAt(1100, z = -.02f))
+        assertEquals(Cue.SLIDE, moveAt(1500, x = -.04f))
+        assertEquals(4.0, soundFrame().gapCm, 1e-5)
+        assertEquals(Cue.BUMP, moveAt(2000, x = .04f))
+        assertNull(moveAt(2500))
+        endDrag()
+    }
+
+    @Test fun impactRearmsAtThreeCentimetresAndRespectsCooldown() {
+        val cues = SoundCues()
+        val route = Coach().route
+        fun frame(cm: Double) = SoundFrame(route, PivotPose(cm, 0.0), gapCm = cm,
+            contact = cm == 0.0, room = true)
+        val edge = frame(0.0)
+        val near = frame(2.99)
+        val clear = frame(3.0)
+        assertEquals(Cue.BUMP, cues.next(clear, edge, 0))
+        assertEquals(Cue.SLIDE, cues.next(edge, near, 500))
+        assertEquals(Cue.SLIDE, cues.next(near, edge, 1000))
+        assertEquals(Cue.SLIDE, cues.next(edge, clear, 1400))
+        assertEquals(Cue.BUMP, cues.next(clear, edge, 1500))
+        assertEquals(Cue.SLIDE, cues.next(edge, clear, 1550))
+        assertEquals(Cue.SLIDE, cues.next(clear, edge, 1600)) // Within the 400 ms cooldown.
+        assertNull(cues.next(edge, edge, 2100))
     }
 
     @Test fun aNewRouteResetsImpactHistoryAndSmallClearanceAloneIsNotAHit() = with(Coach()) {

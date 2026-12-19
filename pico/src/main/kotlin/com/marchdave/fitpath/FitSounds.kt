@@ -17,6 +17,7 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ObjectAudioComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.audio.AudioPlayerController
+import com.pico.spatial.core.ecs.audio.AudioResourceConfig
 import com.pico.spatial.core.ecs.audio.DistanceAttenuationMode
 import com.pico.spatial.core.ecs.resource.AudioResource
 import com.pico.spatial.core.math.Vector3
@@ -122,7 +123,10 @@ private class ObjectVoice {
 
     fun prepare(context: Context, stage: Entity, cue: Cue) {
         val uri = "android.resource://${context.packageName}/${cue.clip}".toUri()
-        val sample = AudioResource.load("fitpath_${cue.name}", uri, context)
+        // After stop(), the next play() drops setLoop() and follows the resource
+        // config. Without it, friction ends with the clip from the second slide on.
+        val sample = AudioResource.load("fitpath_${cue.name}", uri, context,
+            AudioResourceConfig(mixerGroupID = "", loopEnable = cue.sliding))
         clip = sample
         check(sample.valid)
         speaker.components.set(ObjectAudioComponent(
@@ -323,7 +327,8 @@ internal fun Coach.soundFrame(): SoundFrame {
 }
 
 private const val MIN_TRAVEL_CM = .01
-private const val IMPACT_RESET_CM = 1.0
+// One step of an emulator mouse can move the sofa about 1.5 cm in depth.
+private const val IMPACT_RESET_CM = 3.0
 
 // A contact can last for many frames while the sofa travels along a wall.
 // Keep the latch across releases and slide fades, including short gaps from hand tremor.
