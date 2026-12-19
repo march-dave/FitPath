@@ -5,10 +5,12 @@ import fitpath.Phase
 import fitpath.PivotPose
 import fitpath.PivotRoute
 import fitpath.PivotSpec
+import fitpath.nearestObstacle
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal const val STEP_COUNT = 21
@@ -73,23 +75,60 @@ internal fun PivotPose.top(spec: PivotSpec): Float {
 
 internal val Coach.phase get() = route.sample(progress).phase
 
-internal val Coach.turnHint get() = turnByDrag || lesson == Lesson.ROTATE ||
-    (scene != Scene.SOFA && !manual && !blocked && !delivered && phase == Phase.TURN)
+internal val Coach.turnHint get() = when {
+    scene == Scene.SOFA -> turnByDrag || lesson == Lesson.ROTATE
+    manual || firstTry -> turnByDrag
+    else -> !returning && !blocked && !delivered && phase == Phase.TURN
+}
+
+/** A planned minimum only describes the guided carry, including guided practice. */
+internal val Coach.guidedMinimum: Double? get() = if (showingPlan) route.minimumGap else null
+
+internal val Coach.spareText: String? get() =
+    if (delivered) guidedMinimum?.let { "${it.cm()} to spare" } else null
+
+// The solver keeps continuous angles across revolutions. Round only the displayed value.
+internal fun Double.angleText(): String {
+    val degrees = (this % 360.0).roundToInt()
+    val signed = when {
+        degrees > 180 -> degrees - 360
+        degrees <= -180 -> degrees + 360
+        else -> degrees
+    }
+    return "$signed°"
+}
+
+/** The planned obstacle can be unrelated to where a free drag actually stopped. */
+internal val Coach.contactObstacle: Obstacle? get() = when {
+    !blocked -> null
+    !manual -> route.obstacle
+    cornerContact -> Obstacle.CORNER
+    else -> nearestObstacle(spec, pose)
+}
+
+internal val Coach.contactCue: String get() = when (contactObstacle) {
+    Obstacle.CORNER -> "Corner"
+    Obstacle.CEILING -> "Ceiling"
+    Obstacle.DOOR -> "Door"
+    Obstacle.HALL -> "Wall"
+    Obstacle.CABIN -> "Cabin"
+    null -> "Blocked"
+}
 
 internal val Coach.actionTitle: String get() = when {
-    blocked && manual -> "At the wall"
-    blocked -> when (route.obstacle) {
+    blocked -> when (contactObstacle) {
         Obstacle.CORNER -> "Blocked at the turn"
-        Obstacle.CABIN -> "Cabin too small"
+        Obstacle.CABIN -> if (manual) "At the cabin wall" else "Cabin too small"
         Obstacle.CEILING -> "Ceiling too low"
         Obstacle.DOOR -> "Blocked at the door"
-        Obstacle.HALL -> "Hall too narrow"
+        Obstacle.HALL -> if (manual) "At the wall" else "Hall too narrow"
         null -> "Blocked"
     }
-    delivered -> "Delivered"
     returning -> "Back up to the start"
+    delivered -> spareText?.let { "Fits! $it" } ?: "Delivered"
     practicing && progress == 0.0 -> "Your turn"
     firstTry -> "Will it fit?"
+    manual && tiltByDrag -> "Tilting and turning"
     manual -> if (turnByDrag) "Turning by hand" else "Moving by hand"
     else -> when (phase) {
         Phase.LIFT -> "Stand the sofa on end"

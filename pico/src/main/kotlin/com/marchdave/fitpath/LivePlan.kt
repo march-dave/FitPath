@@ -10,18 +10,24 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import fitpath.Place
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.roundToInt
 
 @Composable
 internal fun LivePlan(coach: Coach, modifier: Modifier) {
     val spec = coach.spec
     val route = coach.route
+    val sweep = coach.sweep
+    val footprintMap = remember(sweep) { sweep?.image?.asImageBitmap() }
     val trail = remember(route) { List(65) { route.sample(it / 64.0).pose } }
     val corner = spec.place == Place.CORNER
     val mid = if (corner) -spec.hall / 2 else 0.0
@@ -67,6 +73,11 @@ internal fun LivePlan(coach: Coach, modifier: Modifier) {
             drawLine(mint, at(x, entry - 19), at(x, entry + 9), 2.dp.toPx())
         }
 
+        if (sweep != null && footprintMap != null) {
+            val start = at(sweep.left.toDouble(), sweep.back.toDouble())
+            drawImage(footprintMap, dstOffset = IntOffset(start.x.roundToInt(), start.y.roundToInt()),
+                dstSize = IntSize((sweep.width * px).roundToInt(), (sweep.depth * px).roundToInt()))
+        }
         if (!coach.manual) {
             val path = Path()
             trail.forEachIndexed { i, p ->
@@ -94,6 +105,12 @@ internal fun LivePlan(coach: Coach, modifier: Modifier) {
             val pad = footprint.width * .23f
             val rail = topLeft + Offset(pad, pad)
             drawLine(ink, rail, rail + Offset(0f, footprint.height - 2 * pad), 1.3.dp.toPx())
+        }
+        // Keep the bottleneck visible even when the sofa passes over it.
+        sweep?.pinch?.let {
+            val point = at(it.wall.x, it.wall.z)
+            drawCircle(ink, 4.8.dp.toPx(), point)
+            drawCircle(if (route.fits) ClearanceYellow else Coral, 3.4.dp.toPx(), point)
         }
     }
 }

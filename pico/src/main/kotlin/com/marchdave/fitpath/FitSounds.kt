@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
@@ -17,6 +18,7 @@ import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.ObjectAudioComponent
 import com.pico.spatial.core.ecs.TransformComponent
 import com.pico.spatial.core.ecs.audio.AudioPlayerController
+import com.pico.spatial.core.ecs.audio.AudioResourceConfig
 import com.pico.spatial.core.ecs.audio.DistanceAttenuationMode
 import com.pico.spatial.core.ecs.resource.AudioResource
 import com.pico.spatial.core.math.Vector3
@@ -40,7 +42,9 @@ internal enum class Cue(val clip: Int, val gain: Float, val cooldownMs: Long) {
     NEAR(R.raw.fit_near, .19f, 1250),
     BUMP(R.raw.fit_bump, .96f, 400),
     MEASURE(R.raw.fit_measure, .42f, 370),
-    DELIVERED(R.raw.fit_delivered, .50f, 1000);
+    DELIVERED(R.raw.fit_delivered, .50f, 1000),
+    CUSHION_A(R.raw.fit_cushion_a, .84f, 0),
+    CUSHION_B(R.raw.fit_cushion_b, .84f, 0);
 
     val sliding get() = this == SLIDE || this == RUG
 }
@@ -122,7 +126,10 @@ private class ObjectVoice {
 
     fun prepare(context: Context, stage: Entity, cue: Cue) {
         val uri = "android.resource://${context.packageName}/${cue.clip}".toUri()
-        val sample = AudioResource.load("fitpath_${cue.name}", uri, context)
+        // After stop(), the next play() drops setLoop() and follows the resource
+        // config. Without it, friction ends with the clip from the second slide on.
+        val sample = AudioResource.load("fitpath_${cue.name}", uri, context,
+            AudioResourceConfig(mixerGroupID = "", loopEnable = cue.sliding))
         clip = sample
         check(sample.valid)
         speaker.components.set(ObjectAudioComponent(
@@ -178,8 +185,23 @@ internal class SlideMotion {
     }
 }
 
+// Two independent voices let both pillows land on the same frame without
+// interrupting one another or the sofa. Never replay a drop after unmuting.
+internal class CushionSounds {
+    var output: ((Cue, Point3, Float) -> Unit)? = null
+    private var next = Cue.CUSHION_A
+
+    fun land(point: Point3, speed: Double = 2.5) {
+        val emit = output ?: return
+        if (!speed.isFinite() || speed < .2) return
+        val level = sqrt((speed / 3.5).coerceAtMost(1.0)).toFloat()
+        emit(next, point, level)
+        next = if (next == Cue.CUSHION_A) Cue.CUSHION_B else Cue.CUSHION_A
+    }
+}
+
 private class CuePlayer(context: Context, stage: Entity) {
-    private val pool = SoundPool.Builder().setMaxStreams(4).setAudioAttributes(
+    private val pool = SoundPool.Builder().setMaxStreams(6).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     ).build()
@@ -194,18 +216,23 @@ private class CuePlayer(context: Context, stage: Entity) {
     init {
         pool.setOnLoadCompleteListener { _, id, status -> if (status == 0) ready.add(id) }
         samples = Cue.entries.associateWith { pool.load(context, it.clip, 1) }
-        val prepared = trySpatial {
-            for (cue in Cue.entries) {
+        for (cue in Cue.entries) {
+            val prepared = trySpatial {
                 val voice = ObjectVoice()
                 voices[cue] = voice
                 voice.prepare(context, stage, cue)
             }
+            if (!prepared) {
+                // Keep existing voices if the mixer runs out of object slots.
+                voices.remove(cue)?.release()
+                break
+            }
         }
-        if (prepared) Log.i(TAG, "PICO object audio ready") else releaseVoices()
+        if (voices.size == Cue.entries.size) Log.i(TAG, "PICO object audio ready")
     }
 
-    private fun play(cue: Cue, coach: Coach, level: Float = 1f, rate: Float = 1f, fading: Boolean = false) {
-        val point = coach.soundSource(cue)
+    fun play(cue: Cue, coach: Coach, level: Float = 1f, rate: Float = 1f, fading: Boolean = false,
+             point: Point3 = coach.soundSource(cue)) {
         val gain = cue.gain * level * (if (coach.demonstrating) .45f else 1f)
         val voice = voices[cue]
         if (voice == null || !trySpatial { voice.play(point, gain, rate, cue.sliding, slide != cue, fading) }) {
@@ -323,7 +350,8 @@ internal fun Coach.soundFrame(): SoundFrame {
 }
 
 private const val MIN_TRAVEL_CM = .01
-private const val IMPACT_RESET_CM = 1.0
+// One step of an emulator mouse can move the sofa about 1.5 cm in depth.
+private const val IMPACT_RESET_CM = 3.0
 
 // A contact can last for many frames while the sofa travels along a wall.
 // Keep the latch across releases and slide fades, including short gaps from hand tremor.
@@ -368,14 +396,18 @@ internal fun SoundFrame.changeFrom(old: SoundFrame, travel: Double = travelFrom(
 }
 
 @Composable
-internal fun FitSounds(coach: Coach, stage: Entity?) {
-    if (coach.muted || stage == null) return
+internal fun rememberFitSounds(coach: Coach, stage: Entity?): CushionSounds {
+    val cushions = remember { CushionSounds() }
+    if (coach.muted || stage == null) return cushions
     val context = LocalContext.current.applicationContext
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(context, lifecycle, coach, stage) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val player = CuePlayer(context, stage)
             try {
+                cushions.output = { cue, point, level ->
+                    if (!coach.muted) player.play(cue, coach, level, point = point)
+                }
                 var previous = coach.soundFrame()
                 snapshotFlow { coach.soundFrame() }.collectLatest { current ->
                     val old = previous
@@ -383,8 +415,10 @@ internal fun FitSounds(coach: Coach, stage: Entity?) {
                     player.update(coach, old, current)
                 }
             } finally {
+                cushions.output = null
                 player.release()
             }
         }
     }
+    return cushions
 }

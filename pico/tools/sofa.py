@@ -1,4 +1,4 @@
-"""Create the FitPath two-seater as a portable glTF 2.0 GLB. Python 3, no dependencies.
+"""Create the FitPath two-seater and loose pillows as independent glTF 2.0 GLBs.
 
 All pattern dimensions below are in cm. The exported mesh is in metres, with
 Y up and the front at +Z. The origin is the collision box centre.
@@ -151,7 +151,6 @@ class Geometry:
 
     def pillow(self,frame,dims,striped):
         w,h,d = [a/2 for a in dims]
-        self.occluders.append((frame,(.92*w,.92*h,.92*d),-.1))
         mat = 'Ivory' if striped else 'Saffron'
         nx,ny=22,18
         def fabric(i):
@@ -238,10 +237,7 @@ class Geometry:
             q=other.local(p)
             a,b,c=(abs(i)-h for i,h in zip(q,half))
             if max(a,b,c)>15:continue
-            if rad<0:
-                dist=(sqrt(sum((i/h)**2 for i,h in zip(q,half)))-1)*min(half)
-            else:
-                dist=sqrt(sum(max(0,t+rad)**2 for t in (a,b,c)))-rad
+            dist=sqrt(sum(max(0,t+rad)**2 for t in (a,b,c)))-rad
             toward=unit(sub(other.centre,p))
             weight=max(0,min(1,.72+dot(toward,n)))
             v=min(v,1-weight*.58*exp(-max(0,dist)/4.1))
@@ -261,8 +257,6 @@ def sofa():
         g.pad(Frame((s*81.95,37.4,3.45),-90),'Teal',(16.1,73.1,44.8),5.8,4.9,.37,True)
         g.pad(Frame((s*36.95,37,6.4),-90),'Lagoon',(73.45,66.8,16.8),5.65,3.6,1.35,True,.5)
         g.pad(Frame((s*36.95,62.5,-18.95),-11.5),'Lagoon',(73.5,44,19),7.5,5.0,1.75,True,1.35)
-    g.pillow(Frame((-55,59.3,2),-20,21,8),(33,34,15),False)
-    g.pillow(Frame((56,58.5,2.15),-15,-15,-13),(31,30,14),True)
     return g
 
 
@@ -271,15 +265,15 @@ def linear(code):
             for v in bytes.fromhex(code)] + [1]
 
 
-def encode(g, ghost=False):
+def encode(g, ghost=False, size=(1.8,.85,.80), label='Sofa'):
     points=[v[1] for faces in g.faces.values() for tri in faces for v in tri]
     lo,hi=[tuple(op(a) for a in zip(*points)) for op in (min,max)]
     # Fix the exact outer dimensions after rounding the reclined back cushions.
     centre=mul(add(lo,hi),.5)
-    scales=tuple(m/(b-a) for m,a,b in zip((1.8,.85,.80),lo,hi))
-    mesh={'name':'FitPath sofa','primitives':[]}
+    scales=tuple(m/(b-a) for m,a,b in zip(size,lo,hi))
+    mesh={'name':'FitPath '+label.lower(),'primitives':[]}
     doc={'asset':{'version':'2.0','generator':'FitPath sofa.py'},
-         'scene':0,'scenes':[{'nodes':[0]}],'nodes':[{'name':'Sofa','mesh':0}],
+         'scene':0,'scenes':[{'nodes':[0]}],'nodes':[{'name':label,'mesh':0}],
          'meshes':[mesh],'materials':[],'accessors':[],'bufferViews':[]}
     blob=bytearray()
 
@@ -299,6 +293,7 @@ def encode(g, ghost=False):
         return len(doc['accessors'])-1
 
     for name,(rgb,rough,metal) in SWATCHES.items():
+        if not g.faces.get(name): continue
         lookup={}
         pos,normals,uvs,tones,idx=[],[],[],[],[]
         for triangle in g.faces[name]:
@@ -318,7 +313,7 @@ def encode(g, ghost=False):
             # upholstery shading and the same physical coordinates.
             shell = doc['materials'][-1]
             shell['alphaMode'] = 'BLEND'
-            light = name in ('Ivory','Saffron','Welt')
+            light = name == 'Welt'
             shell['emissiveFactor'] = [.22,.83,1] if light else [.002,.24,.58]
             shell['pbrMetallicRoughness']['baseColorFactor'] = [.02,.58,.98,.70]
         attrib={'POSITION':accessor(pos,'3f','VEC3'),'NORMAL':accessor(normals,'3f','VEC3'),
@@ -333,6 +328,18 @@ def encode(g, ghost=False):
 
 
 if __name__=='__main__':
-    path=Path(__file__).resolve().parents[1] / 'src/main/assets/sofa.glb'
-    path.write_bytes(encode(sofa()))
-    print(path.name,path.stat().st_size,'bytes')
+    out=Path(__file__).resolve().parents[1] / 'src/main/assets'
+
+    def save(name, data):
+        path=out / (name+'.glb')
+        path.write_bytes(data)
+        print(path.name,path.stat().st_size,'bytes')
+
+    save('sofa',encode(sofa()))
+    # Runtime poses move these independently. Keep the pivot at the centre
+    # and avoid baking a permanent pillow shadow into the upholstery.
+    for name,dims,striped in [('pillow_gold',(33,34,15),False),
+                              ('pillow_stripe',(31,30,14),True)]:
+        g=Geometry()
+        g.pillow(Frame((0,0,0)),dims,striped)
+        save(name,encode(g,size=mul(dims,.01),label='Pillow'))

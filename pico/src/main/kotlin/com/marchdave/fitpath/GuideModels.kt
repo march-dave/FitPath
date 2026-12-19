@@ -6,9 +6,10 @@ import com.pico.spatial.core.ecs.PointLightComponent
 import com.pico.spatial.core.math.Color4
 import fitpath.Point3
 import fitpath.PivotRoute
+import kotlin.math.cos
 import kotlin.math.sin
 
-/** Passive scenery. Only the original sofa owns the interaction collider. */
+/** Passive scenery. Only the solid sofa and loose cushions accept gestures. */
 internal class GuideModels {
     private lateinit var group: Entity
     private lateinit var edge: Entity
@@ -17,12 +18,14 @@ internal class GuideModels {
     private lateinit var wave: Entity
     private lateinit var target: Entity
     private lateinit var arrow: Entity
+    private lateinit var tiltArrow: Entity
     private lateinit var rim: Entity
     private lateinit var ghost: Entity
     private lateinit var light: Entity
     private lateinit var bulb: PointLightComponent
     private lateinit var opacity: OpacityControllerComponent
     private lateinit var steps: List<Entity>
+    private var surface: SweepSurface? = null
     private var lastRoute: PivotRoute? = null
     private var path = emptyList<Step>()
     private var ready = false
@@ -37,6 +40,7 @@ internal class GuideModels {
         wave = part("wave")
         target = part("hit")
         arrow = part("turn")
+        tiltArrow = part("tilt")
         rim = part("rim")
         ghost = part("sofa")
         opacity = OpacityControllerComponent()
@@ -54,10 +58,46 @@ internal class GuideModels {
         ready = true
     }
 
+    fun close() {
+        surface?.close()
+        surface = null
+    }
+
     fun hide() {
         if (!ready) return
         group.show(false)
         opacity.opacity = 1f
+    }
+
+    /** Put the tilt cue beside the rightmost projected corner, at mid-height.
+     * Bring it forward along that sightline so the wall beside a narrow door
+     * cannot hide it. The group's parent already applies the view transform. */
+    private fun showTilt(coach: Coach, middle: Float, reach: Double) {
+        val view = coach.view
+        val p = coach.pose
+        val centre = view.toStage(p.x / 100, middle.toDouble(), p.z / 100)
+        val distance = -centre.z
+        if (distance <= .65) {
+            tiltArrow.show(false)
+            return
+        }
+        val angle = Math.toRadians(p.turn - view.yaw)
+        val c = cos(angle)
+        val s = sin(angle)
+        var right = centre.x / distance
+        for (i in -1..1 step 2) for (j in -1..1 step 2) {
+            val across = i * coach.spec.depth / 200
+            val along = j * reach / 200
+            val x = centre.x + across * c + along * s
+            val depth = distance - across * s + along * c
+            right = maxOf(right, x / maxOf(.1, depth))
+        }
+        val depth = minOf(1.4, distance * .65)
+        val (dx, dz) = view.toFloor((right + .055) * depth, -depth)
+        val y = 1.60 + (centre.y - 1.60) * depth / distance
+        tiltArrow.place((view.x + dx).toFloat(), y.toFloat(), (view.z + dz).toFloat(),
+            (depth / 3.5).toFloat(), yaw = -view.yaw.toFloat())
+        tiltArrow.show(true)
     }
 
     fun display(coach: Coach, x: Float, y: Float, z: Float, yaw: Float,
@@ -69,6 +109,9 @@ internal class GuideModels {
         val done = !preview && coach.delivered && !blocked
         val demo = coach.demonstrating
         group.show(true)
+        val sweep = coach.sweep
+        if (sweep != null && surface == null) surface = SweepSurface(group)
+        surface?.display(sweep)
         opacity.opacity = if (demo) 0f else 1f
         val floor = if (preview) coach.floorY else 0f
         val foot = coach.spec.copy(length = reach)
@@ -104,6 +147,9 @@ internal class GuideModels {
             val top = (y * 2 - floor + .25f).coerceAtMost(coach.spec.ceilingHeight.toFloat()/100 - .16f)
             arrow.place(x, top, z, .95f, yaw = heading - (if (preview) 0f else 45f), pitch = 32f)
         }
+        if (turn && !preview && coach.tiltByDrag && (coach.firstTry || coach.manual)) {
+            showTilt(coach, y, reach)
+        } else tiltArrow.show(false)
 
         val pulse = sin(elapsed * 4.2f)
         wave.show(done && elapsed < 1.35f)

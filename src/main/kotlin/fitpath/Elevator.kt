@@ -2,7 +2,7 @@ package fitpath
 
 import kotlin.math.*
 
-private const val JAMB_FRONT = 10.0
+internal const val JAMB_FRONT = 10.0
 private const val END_MARGIN = 2.0
 
 /** Straight entry on the cabin centerline. The bottom of the rotated box stays on the floor. */

@@ -4,7 +4,7 @@ from pathlib import Path
 from struct import pack
 import wave
 from friction import friction
-from impact import wall_impact
+from impact import cushion_impact, wall_impact
 
 OUT = Path(__file__).resolve().parents[1] / "src/main/res/raw"
 RATE = 24000
@@ -41,6 +41,8 @@ if __name__ == "__main__":
     write("slide", friction(RATE), loop=True)
     write("rug", friction(RATE, rug=True), loop=True)
     write("bump", wall_impact(RATE))
+    write("cushion_a", cushion_impact(RATE, 291))
+    write("cushion_b", cushion_impact(RATE, 32))
     write("near", bells(.29, [(0, 523.25, 1), (.11, 440, .82)], 24))
     write("measure", bells(.36, [(0, 659.26, .86), (.078, 987.77, .73)], 15))
     write("delivered", bells(.89, [(0, 293.66, .63), (0, 587.33, .68), (.105, 739.99, .71),

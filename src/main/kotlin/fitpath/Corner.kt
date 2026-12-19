@@ -9,7 +9,7 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.sin
 
-private const val DOOR_FRONT = 315.0
+internal const val DOOR_FRONT = 315.0
 private const val DOOR_BACK = 305.0
 // Leave a small margin when demonstrating a blocked turn or suggesting a
 // shorter size. A successful route uses the full available turning space.
@@ -48,7 +48,7 @@ private class Bend(val a: Double, val b: Double, val d: Double) {
     // If the requested margin consumes a whole side gap, a == d or b == d.
     // The endpoint may also have zero slope numerator. Bisect only interior
     // angles: just after 0 the sign is negative and just before pi/2 positive.
-    private fun neck() = firstAngle(PI / 2) { slope(it) >= 0 }
+    fun neck() = firstAngle(PI / 2) { slope(it) >= 0 }
 
     fun limit(): Double {
         val t = neck()
@@ -76,6 +76,12 @@ private class Bend(val a: Double, val b: Double, val d: Double) {
         val last = maxOf(split, atan2(length, d))
         return if (contact(last)) firstAngle(last, ::contact) else null
     }
+}
+
+/** Only a turn limited by the elbow itself reaches the chosen gap there. */
+internal fun PivotSpec.innerCornerAngle(gap: Double): Double? {
+    if (gap >= (minOf(hall, exitHall) - depth) / 2) return null
+    return Math.toDegrees(Bend(hall - gap, exitHall - gap, depth + gap).neck())
 }
 
 fun planCorner(spec: PivotSpec): PivotRoute {

@@ -27,6 +27,7 @@ internal val Soft = Color(0xFF22394A)
 internal val Mint = Color(0xFF63E7C5)
 internal val Muted = Color(0xFFBCCFD8)
 internal val Gold = Color(0xFFFFC269)
+internal val ClearanceYellow = Color(0xFFFFDF62)
 internal val Coral = Color(0xFFFF8B81)
 internal val Ice = Color(0xFF7CE6FF)
 
@@ -167,14 +168,23 @@ internal fun ControlPanel(coach: Coach) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Label("Drag to", 22, Muted)
             Key(if (coach.practicing) "Guide" else "Move", Modifier.weight(1f), !coach.turnByDrag) {
-                coach.turnByDrag = false
+                coach.dragMode = DragMode.MOVE
             }
-            Key("Rotate", Modifier.weight(1f), coach.turnByDrag) { coach.turnByDrag = true }
+            Key("Rotate", Modifier.weight(1f), coach.dragMode == DragMode.ROTATE) {
+                coach.dragMode = DragMode.ROTATE
+            }
+            if (!sofa) Key("Tilt + turn", Modifier.weight(1f), coach.tiltByDrag) {
+                coach.dragMode = DragMode.TILT_AND_TURN
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Key("−15°", Modifier.weight(1f)) { coach.turn(-15) }
-            Key("+15°", Modifier.weight(1f)) { coach.turn(15) }
-            if (!sofa) {
+            val tilt = !sofa && coach.tiltByDrag
+            Key(if (tilt) "Turn −" else "−15°", Modifier.weight(1f)) { coach.turn(-15) }
+            Key(if (tilt) "Turn +" else "+15°", Modifier.weight(1f)) { coach.turn(15) }
+            if (tilt) {
+                Key("Tilt −", Modifier.weight(1f)) { coach.tiltBy(-15) }
+                Key("Tilt +", Modifier.weight(1f)) { coach.tiltBy(15) }
+            } else if (!sofa) {
                 Key(if (coach.pose.tilt > 45) "Lower" else "Lift", Modifier.weight(1f)) { coach.lift() }
             }
             Key("Reset", Modifier.weight(1f)) { coach.reset() }
@@ -216,6 +226,20 @@ private fun ChooseFloor(coach: Coach) {
 }
 
 @Composable
+private fun RouteMinimum(coach: Coach) {
+    val gap = coach.guidedMinimum ?: return
+    val limit = coach.route.bottleneck()
+    val text = if (coach.delivered) {
+        val carry = if (coach.spec.upright) "On end" else "Flat"
+        "$carry   ·   Limited by ${limit.lowercase()}"
+    } else "${gap.cm()} min   ·   $limit"
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Box(Modifier.size(11.dp).background(ClearanceYellow, RoundedCornerShape(50)))
+        Label(text, 19, ClearanceYellow, true)
+    }
+}
+
+@Composable
 private fun RouteStatus(coach: Coach) {
     val heading = coach.actionTitle
     val spec = coach.spec
@@ -236,18 +260,36 @@ private fun RouteStatus(coach: Coach) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val gap = coach.gap.cm() + " gap"
-                val state = when {
-                    coach.pose.tilt > 89 -> "On end"
-                    coach.pose.tilt > 1 -> "Lifting"
-                    else -> "Flat"
-                }
                 Label(heading, 27, color, true)
-                val angle = if (coach.manual) String.format(Locale.US, "  %.0f°", coach.pose.turn) else ""
-                Label(if (coach.firstTry) "Start with the sofa flat." else "$state$angle   ·   $gap", 21, Muted)
-                if (coach.delivered) {
+                val tilting = coach.tiltByDrag && !coach.playing && !coach.returning
+                val pillowTip = when {
+                    coach.playing || coach.blocked -> null
+                    coach.cushions.held != null -> if (coach.pose.tilt <= 5)
+                        "Tap the sofa to put the cushion back." else "Drag to move. Tap again to drop."
+                    coach.cushions.onFloor -> "Tap or drag a fallen cushion to lift it."
+                    else -> null
+                }
+                if (tilting) {
+                    Label("Turn ${coach.pose.turn.angleText()}  ·  Tilt ${coach.pose.tilt.angleText()}  ·  ${coach.gap.cm()} gap",
+                        19, Muted)
+                    Label(pillowTip ?: "Drag sideways to turn, up/down to tilt.", 19, Mint)
+                } else if (coach.firstTry) {
+                    Label("Start with the sofa flat.", 21, Muted)
+                } else if (!coach.delivered || coach.manual) {
+                    val state = when {
+                        coach.pose.tilt > 89 -> "On end"
+                        coach.pose.tilt > 1 -> if (coach.manual) "Tilted" else "Lifting"
+                        else -> "Flat"
+                    }
+                    val angle = if (coach.manual) "  ${coach.pose.turn.angleText()}" else ""
+                    Label("$state$angle   ·   ${coach.gap.cm()} gap", 21, Muted)
+                }
+                RouteMinimum(coach)
+                if (!tilting && pillowTip != null) {
+                    Label(pillowTip, 19, Mint)
+                } else if (coach.delivered && !tilting) {
                     Label("Try another layout or view the report", 18, Mint)
-                } else if (coach.view.openCorner > .025) {
+                } else if (!tilting && coach.view.openCorner > .025) {
                     Label(if (coach.cornerContact) "Corner contact" else "Wall cutaway",
                         19, if (coach.cornerContact) Coral else Muted)
                 }
@@ -323,6 +365,7 @@ private fun CompactGuide(coach: Coach) {
                 else -> "${spec.length.toInt()} cm sofa   ·   ${spec.door.toInt()} cm door"
             }
             Label(tip, 20, Muted)
+            RouteMinimum(coach)
         }
         LivePlan(coach, Modifier.size(116.dp, 119.dp))
     }

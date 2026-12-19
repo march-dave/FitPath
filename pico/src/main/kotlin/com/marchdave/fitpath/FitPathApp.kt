@@ -3,6 +3,7 @@ package com.marchdave.fitpath
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,6 +33,7 @@ import com.pico.spatial.ui.foundation.dsl.launch
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialRotateGesture
+import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import com.pico.spatial.ui.foundation.geometry.RotationAxis3D
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
 import com.pico.spatial.ui.platform.toMeters
@@ -77,16 +79,19 @@ internal fun Entity.show(visible: Boolean) {
 }
 
 private class Models {
+    val pillows = CushionModels()
     private val homeModels = HomeModels()
     private val guides = GuideModels()
+    fun close() = guides.close()
     var elapsed by mutableFloatStateOf(0f)
     lateinit var cue: Entity
+    lateinit var pinchLabel: Entity
+    var pinchScale = 1f
     var cueScale = 1f
     lateinit var stage: Entity
     private lateinit var studio: Entity
     private lateinit var root: Entity
-    private lateinit var shadow: Entity
-    private lateinit var uprightShadow: Entity
+    private val shadows = SofaShadows()
     private lateinit var sofa: Entity
     private lateinit var floorArea: Entity
     private lateinit var sofaOutline: Entity
@@ -120,8 +125,7 @@ private class Models {
         studio.addChild(rug)
         studio.addChild(print)
         root = Entity()
-        shadow = Entity.loadSuspend("asset://shadow.glb")
-        uprightShadow = Entity.loadSuspend("asset://upright-shadow.glb")
+        shadows.load(root)
         sofa = Entity.loadSuspend("asset://sofa.glb")
         sofa.components.set(CollisionComponent(
             listOf(ShapeResource.createBox(Vector3(1.8f, .85f, .8f))), PhysicsMaterialResource()))
@@ -139,11 +143,12 @@ private class Models {
         outline = Entity.loadSuspend("asset://cutaway.glb")
         contact = Entity.loadSuspend("asset://contact.glb")
         elevator = Entity.loadSuspend("asset://elevator.glb")
-        listOf(sofa, shadow, uprightShadow, floorArea, grip, sofaOutline, corner, inside, loft, loftInside,
+        listOf(sofa, floorArea, grip, sofaOutline, corner, inside, loft, loftInside,
             elevator, outline, contact)
             .forEach { root.addChild(it) }
         stage.addChild(studio)
         stage.addChild(root)
+        pillows.load(root)
     }
 
     suspend fun loadHome() {
@@ -161,6 +166,11 @@ private class Models {
         val plan = coach.visiblePlan
         val editing = coach.draft != null
         val showSofa = survey == null && !editing
+        val flag = coach.pinchLabelPosition()
+        pinchLabel.show(flag != null)
+        if (flag != null) {
+            pinchLabel.place(flag.x.toFloat(), flag.y.toFloat(), flag.z.toFloat(), (-flag.z * pinchScale).toFloat())
+        }
         studio.show(preview && coach.studio)
         if (shown != scene) {
             shown = scene
@@ -190,14 +200,16 @@ private class Models {
         grip.show(marking)
         sofaOutline.show(marking)
         sofa.show(showSofa && !marking)
-        val onEnd = !preview && coach.pose.tilt > 45.0
-        shadow.show(showSofa && !onEnd && !marking)
-        uprightShadow.show(showSofa && onEnd)
+        if (!showSofa || marking) {
+            pillows.display(coach.cushions, null)
+            shadows.hide()
+        }
         val custom = scene == Scene.HOME
         homeModels.display(if (custom) plan.applyTo(coach.spec) else null,
             if (custom) coach.view.openCorner else 0.0)
         if (preview) {
             plaque.show(false)
+            if (!showSofa) return
             if (inRoom) {
                 root.place(room.x, 0f, room.z, yaw = room.heading)
                 floorArea.place(0f, 0f, 0f, floor = room.area(coach.spec))
@@ -212,7 +224,10 @@ private class Models {
             val z = if (inRoom) room.frontBack.toFloat() else coach.shiftZ
             val yaw = if (inRoom) room.yaw.toFloat() else coach.yaw
             sofa.place(x, coach.sofaY, z, yaw = yaw, sofaSize = coach.spec)
-            shadow.place(x, coach.floorY + .002f, z, yaw = yaw, sofaSize = coach.spec)
+            val frame = SofaFrame(Point3(x.toDouble(), coach.sofaY.toDouble(), z.toDouble()),
+                yaw.toDouble(), 0.0, coach.spec)
+            pillows.display(coach.cushions, frame)
+            shadows.display(frame, coach.floorY)
             if (!coach.controlsLocked) guides.display(coach, x, coach.sofaY, z, yaw, 0f,
                 coach.spec.length, null, 0f)
             return
@@ -255,9 +270,10 @@ private class Models {
         val z = p.z.toFloat() / 100
         val yaw = 90f - p.turn.toFloat()
         sofa.place(x, halfHeight.toFloat(), z, yaw = yaw, roll = p.tilt.toFloat(), sofaSize = coach.spec)
+        val frame = coach.sofaFrame
+        pillows.display(coach.cushions, frame)
+        shadows.display(frame)
         val reach = coach.spec.length * cos(tilt) + coach.spec.height * sin(tilt)
-        val footprint = if (onEnd) uprightShadow else shadow
-        footprint.place(x, .004f, z, yaw = yaw, sofaSize = coach.spec.copy(length = reach))
         if (coach.controlsLocked) return
         guides.display(coach, x, halfHeight.toFloat(), z, yaw, p.tilt.toFloat(), reach, hit, elapsed)
         val top = maxOf(halfHeight * 2, coach.leadPose?.top(coach.spec)?.toDouble() ?: 0.0)
@@ -287,15 +303,21 @@ private fun FitPathStage() {
         }
     }
     val soundStage = remember { mutableStateOf<Entity?>(null) }
-    FitSounds(coach, soundStage.value)
+    val cushionSounds = rememberFitSounds(coach, soundStage.value)
     val models = remember { Models() }
+    DisposableEffect(models) { onDispose { models.close() } }
     val metersPerPixel = 1.dp.toMeters / LocalDensity.current.density
     val panelScale = PANEL_WIDTH_METRES / PANEL_WIDTH.dp.toMeters
     val pinScale = PIN_WIDTH_METRES / PIN_SIZE.dp.toMeters
     val plaqueScale = .90f / PLAQUE_WIDTH.dp.toMeters
     val cueScale = CUE_WIDTH_PER_METRE.toFloat() / CUE_WIDTH.dp.toMeters
-    val target = remember { TargetEntity.any { models.isDraggable(it, coach.inRoom && coach.room.editing) } }
-    val animating = coach.playing || coach.recentering
+    val pinchScale = FLAG_METRES_PER_DEPTH / FLAG_WIDTH.dp.toMeters
+    val sofaTarget = remember { TargetEntity.any { models.isDraggable(it, coach.inRoom && coach.room.editing) } }
+    val target = remember { TargetEntity.any {
+        models.isDraggable(it, coach.inRoom && coach.room.editing) || models.pillows.index(it) >= 0
+    } }
+    fun cushion(entity: Entity?) = coach.cushions.items.getOrNull(models.pillows.index(entity))
+    val animating = coach.playing || coach.recentering || coach.movingCushions
     val pulse = when {
         coach.scene == Scene.SOFA || coach.controlsLocked -> 0
         coach.blocked -> 1
@@ -315,11 +337,16 @@ private fun FitPathStage() {
     LaunchedEffect(animating) {
         if (!animating) return@LaunchedEffect
         var last = withFrameNanos { it }
-        while (coach.playing || coach.recentering) {
+        while (true) {
             val now = withFrameNanos { it }
             val seconds = ((now - last) / 1e9).coerceIn(0.0, .08)
             if (coach.playing) coach.advance(seconds)
             if (coach.recentering) coach.advanceView(seconds)
+            if (coach.movingCushions) {
+                coach.cushions.advance(coach.floorPlan, coach.sofaFrame, seconds) { point, speed ->
+                    cushionSounds.land(coach.view.toStage(point.x, point.y, point.z), speed)
+                }
+            }
             last = now
         }
     }
@@ -327,14 +354,16 @@ private fun FitPathStage() {
     SpatialView(
         modifier = Modifier.pointerInput(models) {
             detectSpatialDragGesture(context, targetedToEntity = target,
-                onDragStart = { _, _ -> coach.beginDrag() },
+                onDragStart = { _, value -> coach.beginDrag(cushion(value.targetEntity)) },
                 onDragEnd = { coach.endDrag() },
                 onDragCancel = { coach.cancelDrag() }) {
                 val d = it.dragAmount
                 coach.drag(d.x * metersPerPixel, d.y * metersPerPixel, d.z * metersPerPixel)
             }
         }.pointerInput(models) {
-            detectSpatialRotateGesture(context, target, RotationAxis3D.Y) {
+            detectSpatialTapGesture(context, target) { coach.tapCushion(cushion(it.targetEntity)) }
+        }.pointerInput(models) {
+            detectSpatialRotateGesture(context, sofaTarget, RotationAxis3D.Y) {
                 coach.rotate(-it.rotation.degree * it.rotation.axis.y)
             }
         },
@@ -344,6 +373,7 @@ private fun FitPathStage() {
             AttachmentPanel(id = "b") { MeasurePin(coach, false) }
             AttachmentPanel(id = "door") { DoorPlaque(coach.visiblePlan) }
             AttachmentPanel(id = "cue") { SofaCue(coach) }
+            AttachmentPanel(id = "pinch") { PinchLabel(coach) }
         },
         initial = { content, attachments ->
             models.load()
@@ -352,6 +382,8 @@ private fun FitPathStage() {
             models.panel = requireNotNull(attachments.entity(id = "coach"))
             models.plaque = requireNotNull(attachments.entity(id = "door"))
             models.cue = requireNotNull(attachments.entity(id = "cue"))
+            models.pinchLabel = requireNotNull(attachments.entity(id = "pinch"))
+            models.pinchScale = pinchScale
             models.cueScale = cueScale
             models.panelScale = panelScale
             models.plaqueScale = plaqueScale
@@ -363,6 +395,7 @@ private fun FitPathStage() {
             content.addEntity(models.panel)
             content.addEntity(models.plaque)
             content.addEntity(models.cue)
+            content.addEntity(models.pinchLabel)
             // Publish the stage and its attachments before adding the adjustable
             // room. Loading both sets first left the stage blank on PICO 6.3.1.
             models.loadHome()

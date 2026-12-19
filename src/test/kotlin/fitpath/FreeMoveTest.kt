@@ -36,6 +36,35 @@ class FreeMoveTest {
         assertFalse(move.moveTo(move.pose.copy(turn = 0.0)))
     }
 
+    @Test fun releaseLeavesThePoseAndGapIntactIfStraighteningWouldClipTheJamb() {
+        val move = FreeMove(PivotSpec())
+        val angled = move.pose.copy(x = move.pose.x + 6, turn = 2.5, tilt = 90.0)
+        assertFalse(move.moveTo(angled))
+        val atDoor = angled.copy(z = 357.0)
+        assertFalse(move.moveTo(atDoor))
+        val gap = move.gap
+        assertTrue(gap > .1)
+        assertEquals(0.0, clearanceCm(move.spec, atDoor.copy(turn = 0.0)), 1e-9)
+        move.alignOnRelease()
+        assertEquals(atDoor, move.pose)
+        assertEquals(gap, move.gap, 0.0)
+    }
+
+    @Test fun uprightQuarterTurnNeedsAnInwardShiftAtThe115cmBend() {
+        val move = FreeMove(PivotSpec())
+        val center = move.pose.copy(z = -57.5, tilt = 90.0)
+        assertFalse(move.moveTo(move.pose.copy(tilt = 90.0)))
+        assertFalse(move.moveTo(center))
+        assertTrue(move.moveTo(center.copy(turn = 90.0)))
+        assertEquals(33.4, move.pose.turn, .2)
+        assertFalse(move.moveTo(center))
+        val offset = 5.0 / kotlin.math.sqrt(2.0)
+        val inward = center.copy(x = center.x + offset, z = center.z + offset)
+        assertFalse(move.moveTo(inward))
+        assertFalse(move.moveTo(inward.copy(turn = 90.0)))
+        assertEquals(90.0, move.pose.turn, 0.0)
+    }
+
     @Test fun obliqueDragSlidesAlongTheJambThenTheHallWall() {
         val move = FreeMove(PivotSpec())
         assertFalse(move.moveTo(move.pose.copy(z = 320.0)))
