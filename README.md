@@ -31,7 +31,7 @@ On the first launch, **Quick Start** asks you to drag the sofa, release it, then
 7. Open **Measure → Loft → Entry** and tap the two pins in either order to measure 140 cm. **Apply plan** loads that virtual room, including its 128 cm exit hall. The same sofa can now turn flat. **Cancel** preserves the prior scene and pose.
 8. Choose **Elevator** to compare flat and upright entry into a 155 × 150 cm cabin. Select **Measure** to inspect the door, width and depth.
 
-The floating tag shows the current gap in centimetres or the rotation in degrees. The floor outline turns red at a stop and green on delivery. The spatial audio sources follow the sofa, impact point and measurement span at cue onset. If PICO object audio is unavailable, FitPath uses stereo panning and distance attenuation.
+The floating tag shows the current gap in centimetres or the rotation in degrees. The floor outline turns red at a stop and green on delivery. Friction follows the sofa's feet and changes with speed. The Studio rug gives a soft brushing sound, while hard floors produce a rougher scrape. A wall strike combines the padded frame's thud with a brief wall resonance. FitPath synthesizes these sounds offline with [Python](pico/tools/sounds.py). The impact and measurement cues play at the contact point and the middle of the measured span. If PICO object audio is unavailable, FitPath uses stereo panning and distance attenuation.
 
 ### Check your own doorway and bend
 

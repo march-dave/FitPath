@@ -1,10 +1,145 @@
 package com.marchdave.fitpath
 
+import fitpath.PivotPose
 import fitpath.Point3
 import org.junit.Assert.*
 import org.junit.Test
 
 class FitSoundsTest {
+    @Test fun spatialVolumeUpdatesAtMostEvery100msExceptForStartsAndFades() {
+        val volume = SlideVolume()
+        val frames = (0..60).map { it * 1000L / 60 }
+        assertEquals((0L..1000L step 100).toList(),
+            frames.filter { volume.shouldWrite(it, start = it == 0L) })
+        assertFalse(volume.shouldWrite(1016))
+        assertTrue(volume.shouldWrite(1032, start = true))
+        assertFalse(volume.shouldWrite(1048))
+        for (t in listOf(1050L, 1066L, 1082L)) assertTrue(volume.shouldWrite(t, fading = true))
+        assertTrue(volume.shouldWrite(1098)) // A drag interrupts the fade.
+        assertFalse(volume.shouldWrite(1197))
+        assertTrue(volume.shouldWrite(1198))
+    }
+
+    @Test fun jambSlideKeepsFrictionAndOneMillimetreTremorDoesNotRepeatTheThud() = with(Coach()) {
+        select(Scene.CORNER)
+        turn(90)
+        beginDrag()
+        val cues = SoundCues()
+        var previous = soundFrame()
+        fun moveAt(ms: Long, x: Float = 0f, z: Float = 0f): Cue? {
+            drag(x, 0f, z)
+            val current = soundFrame()
+            val cue = cues.next(previous, current, ms)
+            previous = current
+            return cue
+        }
+        assertEquals(Cue.BUMP, moveAt(0, z = -2f))
+        assertTrue(previous.contact)
+        assertEquals(Cue.SLIDE, moveAt(50, x = .02f))
+        assertTrue(previous.contact)
+        assertNull(moveAt(100))
+        repeat(6) {
+            assertEquals(Cue.SLIDE, moveAt(250L + 500L * it, z = .001f))
+            assertFalse(previous.contact)
+            assertEquals(Cue.SLIDE, moveAt(500L + 500L * it, z = -.001f))
+            assertTrue(previous.contact)
+        }
+        assertEquals(Cue.SLIDE, moveAt(3500, z = .015f))
+        assertTrue(previous.gapCm >= 1.0)
+        assertEquals(Cue.BUMP, moveAt(4000, z = -.02f))
+        endDrag()
+    }
+
+    @Test fun roomEdgeAllowsSlidingAndRearmsOnlyAfterOneCentimetre() = with(Coach()) {
+        studio = false
+        editArea(AreaSize.COMPACT)
+        placeSofa()
+        val cues = SoundCues()
+        val center = soundFrame()
+        drag(.06f, 0f, 0f)
+        val edge = soundFrame()
+        assertEquals(Cue.BUMP, cues.next(center, edge, 0))
+        drag(0f, 0f, .03f)
+        val along = soundFrame()
+        assertTrue(along.contact)
+        assertEquals(Cue.SLIDE, cues.next(edge, along, 100))
+        fun away(cm: Double) = along.copy(contact = false, gapCm = cm,
+            pose = along.pose!!.copy(x = along.pose.x - cm))
+        val near = away(.99)
+        assertEquals(Cue.SLIDE, cues.next(along, near, 500))
+        assertEquals(Cue.SLIDE, cues.next(near, along, 1000))
+        val clear = away(1.0)
+        assertEquals(Cue.SLIDE, cues.next(along, clear, 1400))
+        assertEquals(Cue.BUMP, cues.next(clear, along, 1500))
+        assertEquals(Cue.SLIDE, cues.next(along, clear, 1550))
+        assertEquals(Cue.SLIDE, cues.next(clear, along, 1600)) // Within the 400 ms cooldown.
+        assertNull(cues.next(along, along, 2100))
+    }
+
+    @Test fun aNewRouteResetsImpactHistoryAndSmallClearanceAloneIsNotAHit() = with(Coach()) {
+        val cues = SoundCues()
+        val initial = soundFrame()
+        val hit = initial.copy(contact = true, gapCm = .03)
+        assertEquals(Cue.BUMP, cues.next(initial, hit, 0))
+        select(Scene.CORNER)
+        play(false)
+        val tight = soundFrame().copy(gapCm = .02)
+        assertNull(cues.next(hit, tight, 50))
+        val next = tight.copy(pose = tight.pose!!.copy(z = tight.pose.z - .5))
+        assertEquals(Cue.SLIDE, cues.next(tight, next, 80))
+        assertEquals(Cue.BUMP, cues.next(next, next.copy(contact = true), 110))
+    }
+
+    @Test fun rugAndHardFloorUseDifferentFrictionWithNoSoundOnSceneChange() = with(Coach()) {
+        val studioStart = soundFrame()
+        drag(.2f, 0f, 0f)
+        val moved = soundFrame()
+        assertEquals(Cue.RUG, moved.changeFrom(studioStart))
+        assertEquals(.08, soundSource(Cue.RUG).y, 1e-6)
+        select(Scene.CORNER)
+        val entry = soundFrame()
+        assertNull(entry.changeFrom(moved))
+        play(false)
+        advance(.5)
+        assertEquals(Cue.SLIDE, soundFrame().changeFrom(entry))
+    }
+
+    @Test fun frictionTracksFloorTravelAcrossAngleWrapButIgnoresLiftAndJitter() {
+        val pose = PivotPose(2.0, 3.0, 359.0)
+        val start = SoundFrame(Coach().route, pose)
+        val turn = start.copy(pose = pose.copy(turn = 1.0))
+        assertEquals(55 * Math.toRadians(2.0), turn.travelFrom(start), 1e-6)
+        assertEquals(Cue.SLIDE, turn.changeFrom(start))
+        assertNull(start.copy(pose = pose.copy(tilt = 90.0)).changeFrom(start))
+        assertNull(start.copy(pose = pose.copy(z = 3.001)).changeFrom(start))
+        assertEquals(5.0, start.copy(pose = pose.copy(x = 5.0, z = 7.0)).travelFrom(start), 1e-6)
+    }
+
+    @Test fun aPauseAtTheTurnKeepsFrictionBrieflyWithoutLeavingALoopRunning() {
+        val motion = SlideMotion()
+        assertEquals(0L, motion.remainingMs(100L))
+        motion.move(1.0, 150L)
+        assertTrue(motion.remainingMs(190L) > 0L)
+        assertEquals(0L, motion.remainingMs(230L))
+    }
+
+    @Test fun fastDragsAreLouderAndHigherButRateAndGainStayBounded() {
+        val gentle = SlideMotion()
+        val fast = SlideMotion()
+        repeat(30) {
+            gentle.move(.2, it * 20L)
+            fast.move(2.5, it * 20L)
+        }
+        assertTrue(fast.gain > gentle.gain)
+        assertTrue(fast.rate > gentle.rate)
+        val before = gentle.rate
+        gentle.move(50.0, 580L)
+        assertTrue(gentle.rate - before < .15f)
+        repeat(30) { fast.move(1e6, 600L) }
+        assertTrue(fast.gain in 0f..1f)
+        assertTrue(fast.rate in .5f..1.21f)
+    }
+
     @Test fun fallbackPanMirrorsTheSourceAndAttenuatesWithDistance() {
         val left = Point3(-3.0, .5, -4.0).stereo(.5f)
         val right = Point3(3.0, .5, -4.0).stereo(.5f)
